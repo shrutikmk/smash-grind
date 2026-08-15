@@ -1,0 +1,94 @@
+---
+name: Sheik
+number: "16"
+slug: sheik
+---
+
+# Sheik
+
+Fighter **16**
+
+## At a glance
+
+| Setup | Window |
+| --- | --- |
+| Kill window (DI Away) | 100%–118% |
+| Cross Hit | 100% guaranteed |
+| Mix DI | Dies at 100% |
+| DI In (Crossed) | 93% guaranteed |
+| No DI | 94% guaranteed |
+| No DI + Cross | 94% guaranteed |
+| No DI throw → DI Away on hit | 99%–117% |
+| Doubles | 102%–118% |
+
+## Summary
+
+- Standard timing, with a decent window.
+- Noticeably harder timing at higher percentages.
+- Doesn’t have any Syndromes.
+
+## Kill window (DI Away)
+
+**100%–118%** (DI Away)
+
+| Percent | Note |
+| --- | --- |
+| 99% | Can kill if timed well |
+| 119%–122% | Gradually harder |
+| 123% | Stops, doesn’t work anymore |
+
+## Cross Hit
+
+Guaranteed kill at **100%**, even with correct DI.
+
+| Percent | Note |
+| --- | --- |
+| 95%–99% | DI Away with No DI on Up Air hit |
+| 94% | Can kill if timed well |
+| 93% | with wrong DI (In) |
+| 92% | Can kill if timed well, with wrong DI (In) |
+| 91% | Doesn’t kill, even with wrong DI (In) |
+
+## Mix DI
+
+- Dies at **100%**. Sheik doesn’t live longer.
+- **99%** Can kill if timed well.
+- Survives from **98%** and under.
+
+## DI In (Crossed)
+
+| Percent | Note |
+| --- | --- |
+| 92% | Can kill if timed well |
+| 93% | Guaranteed |
+
+## No DI
+
+**94%** Guaranteed.
+
+## No DI + Cross
+
+**94%** Guaranteed.
+
+## No DI throw → DI Away on hit
+
+| Percent | Note |
+| --- | --- |
+| 99%–117% | — |
+| 98% | Can kill if timed well |
+| 118% | Tight timing |
+| 119% | Stops |
+
+## Doubles
+
+**102%–118%** (DI Away)
+
+| Percent | Note |
+| --- | --- |
+| 101% | Can kill if timed well |
+| 119%–121% | Quite tight |
+| 122% | Stops, doesn’t work anymore |
+
+---
+
+Source: [Kise Seryuu’s Boo-Yah doc](https://docs.google.com/document/d/1r4XGrdgE4u9Ou99Mdk79IQeVM3-6ImtAajteTLlyrd0/edit)

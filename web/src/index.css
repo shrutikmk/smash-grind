@@ -1,0 +1,47 @@
+:root {
+  color-scheme: dark;
+  --bg: #000000;
+  --ink: #f4f4f4;
+  --muted: #9aa3ad;
+  --line: #1c1c1c;
+  --panel: #101214;
+  --accent: #f0c14a;
+  --font: "Arial Narrow", "Helvetica Neue Condensed", "Impact", "Haettenschweiler",
+    "Franklin Gothic Medium", sans-serif;
+  --body: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+body {
+  font-family: var(--body);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+textarea,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}

@@ -1,0 +1,97 @@
+.boxx {
+  min-height: 100vh;
+  background: #000;
+}
+
+.boxx__bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px 8px;
+}
+
+.boxx__back {
+  color: #d0d4d8;
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.boxx__back:hover {
+  color: #fff;
+}
+
+.boxx__brand h1 {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 1.15rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.boxx__brand p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.boxx__main {
+  padding: 12px 16px 32px;
+}
+
+.placeholder {
+  min-height: 52vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 28px 24px;
+  border: 1px dashed #2a2a2a;
+  background: #0d0f12;
+}
+
+.placeholder__mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  border: 1px solid #2a2a2a;
+  color: var(--accent);
+  font-size: 1.25rem;
+}
+
+.placeholder__kicker,
+.placeholder__soon {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.placeholder h2 {
+  margin: 8px 0 10px;
+  font-family: var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.placeholder__body {
+  margin: 0 0 18px;
+  max-width: 42rem;
+  color: #c8cdd2;
+  line-height: 1.5;
+}
+
+.placeholder--boxx {
+  background:
+    linear-gradient(180deg, rgba(120, 160, 200, 0.08) 0%, transparent 38%),
+    #0d0f12;
+}
+
+.placeholder--boxx .placeholder__mark {
+  color: #8eb4d4;
+}

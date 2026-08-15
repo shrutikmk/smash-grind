@@ -1,0 +1,691 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import Image from "@tiptap/extension-image";
+import Placeholder from "@tiptap/extension-placeholder";
+import Link from "@tiptap/extension-link";
+import { TableKit } from "@tiptap/extension-table";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { VideoBlock } from "../editor/videoBlock";
+import { uploadMedia } from "../lib/media";
+import { isImageFile, isVideoFile, type ParsedVideo } from "../lib/videoEmbed";
+import { htmlFromLegacyNote } from "../lib/notes";
+import VideoInsertDialog from "./VideoInsertDialog";
+import "./NoteEditor.css";
+
+type SlashGroup = "basic" | "list" | "block" | "media" | "table";
+
+type SlashItem = {
+  id: string;
+  label: string;
+  hint: string;
+  aliases: string[];
+  group: SlashGroup;
+  icon: string;
+  when?: () => boolean;
+  run: () => void;
+};
+
+type SlashState = {
+  query: string;
+  from: number;
+  to: number;
+  top: number;
+  left: number;
+  flip: boolean;
+};
+
+type Props = {
+  docKey: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+};
+
+const GROUP_LABEL: Record<SlashGroup, string> = {
+  basic: "Basic",
+  list: "Lists",
+  block: "Blocks",
+  media: "Media",
+  table: "Table",
+};
+
+const GROUP_ORDER: SlashGroup[] = ["basic", "list", "block", "media", "table"];
+
+function filesFromDataTransfer(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const files = data.files ? Array.from(data.files) : [];
+  if (files.length > 0) return files;
+  const fromItems: File[] = [];
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind === "file") {
+      const file = item.getAsFile();
+      if (file) fromItems.push(file);
+    }
+  }
+  return fromItems;
+}
+
+function slashAtCursor(ed: Editor): { query: string; from: number; to: number } | null {
+  const { $from } = ed.state.selection;
+  if (!$from.parent.isTextblock) return null;
+  const offset = $from.parentOffset;
+  const text = $from.parent.textBetween(0, offset, undefined, "\0");
+  const match = /(^|[\s\u00a0])\/([a-zA-Z0-9]*)$/.exec(text);
+  if (!match) return null;
+  const query = match[2];
+  const slashOffset = offset - query.length - 1;
+  return { query, from: $from.start() + slashOffset, to: $from.start() + offset };
+}
+
+function SlashIcon({ name }: { name: string }) {
+  const common = {
+    width: 18,
+    height: 18,
+    viewBox: "0 0 18 18",
+    fill: "none",
+    "aria-hidden": true as const,
+  };
+  switch (name) {
+    case "text":
+      return (
+        <svg {...common}>
+          <path d="M4 4.5h10M9 4.5v9M6.2 13.5h5.6" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "h1":
+      return (
+        <svg {...common}>
+          <path d="M3.5 4v10M10 4v10M3.5 9h6.5" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M13 8.2v6.3M12.2 14.5h1.8" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "h2":
+      return (
+        <svg {...common}>
+          <path d="M3.5 4v10M9.2 4v10M3.5 9h5.7" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M12 8.4c.7-.7 1.8-.6 2.2.2.3.6 0 1.2-.7 1.7L12 13.2h2.6" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "h3":
+      return (
+        <svg {...common}>
+          <path d="M3.5 4v10M9.2 4v10M3.5 9h5.7" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M12.1 8.5h2.4c.7 0 1.2.6 1.2 1.2 0 .7-.5 1.2-1.2 1.2h-1.4M12.1 10.9h2.5c.7 0 1.2.6 1.2 1.2 0 .7-.5 1.3-1.2 1.3h-2.5" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "bullet":
+      return (
+        <svg {...common}>
+          <circle cx="4.2" cy="5" r="1" fill="currentColor" />
+          <circle cx="4.2" cy="9" r="1" fill="currentColor" />
+          <circle cx="4.2" cy="13" r="1" fill="currentColor" />
+          <path d="M7 5h7.5M7 9h7.5M7 13h7.5" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "numbered":
+      return (
+        <svg {...common}>
+          <path d="M3.4 4.2h1.8M4.3 4.2v3.2M3.4 7.4h1.8M3.4 10.4h2.1L3.5 13.6h2.2" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M7.5 5.2h7M7.5 9h7M7.5 13h7" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "todo":
+      return (
+        <svg {...common}>
+          <rect x="3" y="3.5" width="4.2" height="4.2" rx="0.8" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M3.8 5.6l1.2 1.2 2-2.1" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M9.2 5.6h5.3M3 12.6h12" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "quote":
+      return (
+        <svg {...common}>
+          <path d="M4 5.5h2.4v3.4c0 1.4-1 2.4-2.4 2.6M9.6 5.5H12v3.4c0 1.4-1 2.4-2.4 2.6" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "code":
+      return (
+        <svg {...common}>
+          <path d="M6.4 5.2 3.2 9l3.2 3.8M11.6 5.2 14.8 9l-3.2 3.8" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "divider":
+      return (
+        <svg {...common}>
+          <path d="M3 9h12" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "table":
+      return (
+        <svg {...common}>
+          <rect x="3" y="3.5" width="12" height="11" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M3 7.2h12M3 10.8h12M7 3.5v11M11 3.5v11" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "image":
+      return (
+        <svg {...common}>
+          <rect x="3" y="4" width="12" height="10" stroke="currentColor" strokeWidth="1.3" />
+          <circle cx="6.6" cy="7.4" r="1.1" fill="currentColor" />
+          <path d="M3.6 12.4 7.2 9l2.2 2.1 1.6-1.6 3.4 3" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      );
+    case "video":
+      return (
+        <svg {...common}>
+          <rect x="2.8" y="4.4" width="8.4" height="9.2" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M11.2 7.4 15.2 5v8l-4-2.4z" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      );
+    case "row":
+      return (
+        <svg {...common}>
+          <path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M13 11v4M11 13h4" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case "column":
+      return (
+        <svg {...common}>
+          <path d="M5 3.5v11M9 3.5v11M13 3.5v11" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M11 13h4M13 11v4" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <circle cx="9" cy="9" r="3" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+  }
+}
+
+export default function NoteEditor({ docKey, label, value, placeholder, onChange }: Props) {
+  const [slash, setSlash] = useState<SlashState | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [inTable, setInTable] = useState(false);
+  const [busy, setBusy] = useState("");
+  const slashRef = useRef<SlashState | null>(null);
+  const slashIndexRef = useRef(0);
+  const filteredRef = useRef<SlashItem[]>([]);
+  const slashRange = useRef<{ from: number; to: number } | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  slashRef.current = slash;
+  slashIndexRef.current = slashIndex;
+
+  const initialHtml = useMemo(() => htmlFromLegacyNote(value), [docKey]);
+
+  const clearSlashText = useCallback((ed: Editor) => {
+    const range = slashRange.current;
+    if (range) {
+      ed.chain().focus().deleteRange(range).run();
+      slashRange.current = null;
+    }
+    setSlash(null);
+  }, []);
+
+  const insertFiles = useCallback(async (ed: Editor, files: File[]) => {
+    for (const file of files) {
+      try {
+        setBusy(`Uploading ${file.name}…`);
+        const uploaded = await uploadMedia(file);
+        if (isVideoFile(file)) {
+          ed.chain().focus().setVideoBlock({ src: uploaded.url, kind: "file" }).run();
+        } else if (isImageFile(file)) {
+          ed.chain().focus().setImage({ src: uploaded.url, alt: file.name }).run();
+        }
+      } catch (err) {
+        setBusy(err instanceof Error ? err.message : "Upload failed");
+        return;
+      }
+    }
+    setBusy("");
+  }, []);
+
+  const editor = useEditor({
+    immediatelyRender: false,
+    extensions: [
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+      }),
+      Image.configure({
+        inline: false,
+        allowBase64: false,
+      }),
+      Link.configure({
+        openOnClick: false,
+        autolink: true,
+        defaultProtocol: "https",
+      }),
+      Placeholder.configure({ placeholder }),
+      TableKit.configure({
+        table: { resizable: true, renderWrapper: true },
+      }),
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      VideoBlock,
+    ],
+    content: initialHtml || "",
+    editorProps: {
+      attributes: {
+        class: "notepad__doc",
+        "aria-label": label,
+        spellcheck: "true",
+      },
+    },
+    onUpdate: ({ editor: next }) => {
+      onChangeRef.current(next.getHTML());
+    },
+  });
+
+  const openVideo = useCallback(() => {
+    if (editor) clearSlashText(editor);
+    setVideoOpen(true);
+  }, [editor, clearSlashText]);
+
+  const pickImage = useCallback(() => {
+    if (editor) clearSlashText(editor);
+    imageInputRef.current?.click();
+  }, [editor, clearSlashText]);
+
+  const items: SlashItem[] = useMemo(() => {
+    if (!editor) return [];
+    const run = (fn: () => void) => {
+      clearSlashText(editor);
+      fn();
+    };
+    return [
+      {
+        id: "text",
+        label: "Text",
+        hint: "Plain paragraph",
+        aliases: ["text", "paragraph", "p"],
+        group: "basic",
+        icon: "text",
+        run: () => run(() => editor.chain().focus().setParagraph().run()),
+      },
+      {
+        id: "h1",
+        label: "Heading 1",
+        hint: "#",
+        aliases: ["h1", "heading", "title"],
+        group: "basic",
+        icon: "h1",
+        run: () => run(() => editor.chain().focus().toggleHeading({ level: 1 }).run()),
+      },
+      {
+        id: "h2",
+        label: "Heading 2",
+        hint: "##",
+        aliases: ["h2", "heading"],
+        group: "basic",
+        icon: "h2",
+        run: () => run(() => editor.chain().focus().toggleHeading({ level: 2 }).run()),
+      },
+      {
+        id: "h3",
+        label: "Heading 3",
+        hint: "###",
+        aliases: ["h3", "heading"],
+        group: "basic",
+        icon: "h3",
+        run: () => run(() => editor.chain().focus().toggleHeading({ level: 3 }).run()),
+      },
+      {
+        id: "bullet",
+        label: "Bullet list",
+        hint: "-",
+        aliases: ["bullet", "list", "ul"],
+        group: "list",
+        icon: "bullet",
+        run: () => run(() => editor.chain().focus().toggleBulletList().run()),
+      },
+      {
+        id: "numbered",
+        label: "Numbered list",
+        hint: "1.",
+        aliases: ["numbered", "ol", "ordered"],
+        group: "list",
+        icon: "numbered",
+        run: () => run(() => editor.chain().focus().toggleOrderedList().run()),
+      },
+      {
+        id: "todo",
+        label: "To-do list",
+        hint: "[]",
+        aliases: ["todo", "task", "check", "checkbox"],
+        group: "list",
+        icon: "todo",
+        run: () => run(() => editor.chain().focus().toggleTaskList().run()),
+      },
+      {
+        id: "quote",
+        label: "Quote",
+        hint: ">",
+        aliases: ["quote", "blockquote"],
+        group: "block",
+        icon: "quote",
+        run: () => run(() => editor.chain().focus().toggleBlockquote().run()),
+      },
+      {
+        id: "code",
+        label: "Code block",
+        hint: "```",
+        aliases: ["code", "pre"],
+        group: "block",
+        icon: "code",
+        run: () => run(() => editor.chain().focus().toggleCodeBlock().run()),
+      },
+      {
+        id: "divider",
+        label: "Divider",
+        hint: "---",
+        aliases: ["divider", "hr", "line", "horizontal"],
+        group: "block",
+        icon: "divider",
+        run: () => run(() => editor.chain().focus().setHorizontalRule().run()),
+      },
+      {
+        id: "table",
+        label: "Table",
+        hint: "3 × 3",
+        aliases: ["table", "grid"],
+        group: "block",
+        icon: "table",
+        run: () => run(() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()),
+      },
+      {
+        id: "image",
+        label: "Image",
+        hint: "Upload",
+        aliases: ["image", "img", "photo", "picture"],
+        group: "media",
+        icon: "image",
+        run: pickImage,
+      },
+      {
+        id: "video",
+        label: "Video",
+        hint: "Link or upload",
+        aliases: ["video", "vod", "youtube", "twitch", "clip"],
+        group: "media",
+        icon: "video",
+        run: openVideo,
+      },
+      {
+        id: "row-after",
+        label: "Add row below",
+        hint: "Table",
+        aliases: ["row", "addrow"],
+        group: "table",
+        icon: "row",
+        when: () => editor.isActive("table"),
+        run: () => run(() => editor.chain().focus().addRowAfter().run()),
+      },
+      {
+        id: "col-after",
+        label: "Add column",
+        hint: "Table",
+        aliases: ["column", "col", "addcol"],
+        group: "table",
+        icon: "column",
+        when: () => editor.isActive("table"),
+        run: () => run(() => editor.chain().focus().addColumnAfter().run()),
+      },
+      {
+        id: "del-row",
+        label: "Delete row",
+        hint: "Table",
+        aliases: ["deleterow"],
+        group: "table",
+        icon: "row",
+        when: () => editor.isActive("table"),
+        run: () => run(() => editor.chain().focus().deleteRow().run()),
+      },
+      {
+        id: "del-col",
+        label: "Delete column",
+        hint: "Table",
+        aliases: ["deletecol", "deletecolumn"],
+        group: "table",
+        icon: "column",
+        when: () => editor.isActive("table"),
+        run: () => run(() => editor.chain().focus().deleteColumn().run()),
+      },
+      {
+        id: "del-table",
+        label: "Delete table",
+        hint: "Table",
+        aliases: ["deletetable"],
+        group: "table",
+        icon: "table",
+        when: () => editor.isActive("table"),
+        run: () => run(() => editor.chain().focus().deleteTable().run()),
+      },
+    ];
+  }, [editor, openVideo, pickImage, clearSlashText]);
+
+  const filtered = useMemo(() => {
+    const available = items.filter((item) => !item.when || item.when());
+    if (!slash) return available;
+    const q = slash.query.toLowerCase();
+    if (!q) return available;
+    return available.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) || item.aliases.some((alias) => alias.startsWith(q) || alias.includes(q)),
+    );
+  }, [items, slash, inTable]);
+
+  filteredRef.current = filtered;
+
+  const grouped = useMemo(() => {
+    return GROUP_ORDER.map((group) => ({
+      group,
+      items: filtered.filter((item) => item.group === group),
+    })).filter((section) => section.items.length > 0);
+  }, [filtered]);
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slash?.query, inTable]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const ed = editor;
+
+    function syncSlash() {
+      setInTable(ed.isActive("table"));
+      const found = slashAtCursor(ed);
+      if (!found) {
+        setSlash(null);
+        slashRange.current = null;
+        return;
+      }
+      slashRange.current = { from: found.from, to: found.to };
+      const coords = ed.view.coordsAtPos(found.from);
+      const menuH = 320;
+      const flip = coords.bottom + menuH > window.innerHeight - 12;
+      setSlash({
+        query: found.query,
+        from: found.from,
+        to: found.to,
+        top: flip ? coords.top - 8 : coords.bottom + 8,
+        left: Math.min(Math.max(12, coords.left), window.innerWidth - 300),
+        flip,
+      });
+    }
+
+    const onPaste = (event: ClipboardEvent) => {
+      const files = filesFromDataTransfer(event.clipboardData).filter(
+        (file) => isImageFile(file) || isVideoFile(file),
+      );
+      if (files.length === 0) return;
+      event.preventDefault();
+      void insertFiles(ed, files);
+    };
+
+    const onDrop = (event: DragEvent) => {
+      const files = filesFromDataTransfer(event.dataTransfer).filter(
+        (file) => isImageFile(file) || isVideoFile(file),
+      );
+      if (files.length === 0) return;
+      event.preventDefault();
+      void insertFiles(ed, files);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const menu = slashRef.current;
+      const options = filteredRef.current;
+      if (!menu || options.length === 0) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlashIndex((i) => (i + 1) % options.length);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlashIndex((i) => (i - 1 + options.length) % options.length);
+      } else if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        options[slashIndexRef.current]?.run();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlash(null);
+      }
+    };
+
+    ed.on("selectionUpdate", syncSlash);
+    ed.on("update", syncSlash);
+    const dom = ed.view.dom;
+    dom.addEventListener("paste", onPaste);
+    dom.addEventListener("drop", onDrop);
+    dom.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      ed.off("selectionUpdate", syncSlash);
+      ed.off("update", syncSlash);
+      dom.removeEventListener("paste", onPaste);
+      dom.removeEventListener("drop", onDrop);
+      dom.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [editor, insertFiles]);
+
+  useEffect(() => {
+    document.querySelector<HTMLElement>(".slash-menu button.is-active")?.scrollIntoView({ block: "nearest" });
+  }, [slashIndex, slash?.query]);
+
+  function insertVideo(video: ParsedVideo) {
+    if (!editor) return;
+    editor.chain().focus().setVideoBlock(video).run();
+    setVideoOpen(false);
+  }
+
+  function tableAction(fn: () => void) {
+    return (event: MouseEvent) => {
+      event.preventDefault();
+      fn();
+    };
+  }
+
+  let optionOffset = 0;
+
+  return (
+    <div className="notepad">
+      <span className="visually-hidden">{label}</span>
+      {inTable && editor ? (
+        <div className="table-bar" role="toolbar" aria-label="Table">
+          <button type="button" onMouseDown={tableAction(() => editor.chain().focus().addRowAfter().run())}>
+            Row
+          </button>
+          <button type="button" onMouseDown={tableAction(() => editor.chain().focus().addColumnAfter().run())}>
+            Column
+          </button>
+          <span className="table-bar__sep" />
+          <button type="button" onMouseDown={tableAction(() => editor.chain().focus().deleteRow().run())}>
+            Delete row
+          </button>
+          <button type="button" onMouseDown={tableAction(() => editor.chain().focus().deleteColumn().run())}>
+            Delete column
+          </button>
+          <button
+            type="button"
+            className="is-danger"
+            onMouseDown={tableAction(() => editor.chain().focus().deleteTable().run())}
+          >
+            Delete table
+          </button>
+        </div>
+      ) : null}
+      <EditorContent editor={editor} />
+
+      {slash && filtered.length > 0 ? (
+        <div
+          className={`slash-menu${slash.flip ? " is-flip" : ""}`}
+          style={{ top: slash.top, left: slash.left }}
+          role="listbox"
+          aria-label="Commands"
+        >
+          <p className="slash-menu__title">{slash.query ? `“${slash.query}”` : "Commands"}</p>
+          {grouped.map((section) => {
+            const start = optionOffset;
+            optionOffset += section.items.length;
+            return (
+              <div key={section.group} className="slash-menu__group">
+                <p className="slash-menu__group-label">{GROUP_LABEL[section.group]}</p>
+                {section.items.map((item, i) => {
+                  const index = start + i;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={index === slashIndex}
+                      className={index === slashIndex ? "is-active" : ""}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        item.run();
+                      }}
+                    >
+                      <span className="slash-menu__icon">
+                        <SlashIcon name={item.icon} />
+                      </span>
+                      <span className="slash-menu__copy">
+                        <span>{item.label}</span>
+                        <em>{item.hint}</em>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file && editor) void insertFiles(editor, [file]);
+        }}
+      />
+
+      <VideoInsertDialog open={videoOpen} onClose={() => setVideoOpen(false)} onInsert={insertVideo} />
+
+      <p className="notepad__hint">
+        Type <kbd>/</kbd> for commands
+        {busy ? <span className="notepad__busy">{busy}</span> : null}
+      </p>
+    </div>
+  );
+}

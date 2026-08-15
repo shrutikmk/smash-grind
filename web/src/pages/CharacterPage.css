@@ -1,0 +1,289 @@
+.hub {
+  min-height: 100vh;
+  background: #07080a;
+}
+
+.hub__hero {
+  background:
+    radial-gradient(ellipse at 20% 0%, color-mix(in srgb, var(--c1) 55%, transparent), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--c2) 80%, #000) 0%, #07080a 100%);
+  border-bottom: 1px solid #1c1c1c;
+}
+
+.hub__hero-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 18px 18px 20px;
+}
+
+.hub__back {
+  flex-basis: 100%;
+  color: #d0d4d8;
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hub__back:hover {
+  color: #fff;
+}
+
+.hub__title-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.hub__portrait {
+  width: 72px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0b0d;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.hub__portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.hub__series,
+.hub__sub {
+  margin: 0;
+  color: #c8cdd2;
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.hub__title-row h1 {
+  margin: 2px 0;
+  font-family: var(--font);
+  font-size: clamp(2rem, 5vw, 3.2rem);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 0.95;
+}
+
+.hub__ghost {
+  padding: 8px 12px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+}
+
+.hub__ghost:hover {
+  border-color: #fff;
+}
+
+.hub__shell {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  max-width: 1180px;
+  margin: 0 auto;
+  min-height: calc(100vh - 180px);
+}
+
+.hub__sidebar {
+  padding: 18px 12px 24px 18px;
+  border-right: 1px solid #1c1c1c;
+}
+
+.hub__side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: sticky;
+  top: 16px;
+}
+
+.hub__side-nav a {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-family: var(--font);
+  font-size: 0.92rem;
+}
+
+.hub__side-nav a:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.hub__side-nav a.is-active {
+  color: #fff;
+  border-left-color: var(--c1, var(--accent));
+  background: color-mix(in srgb, var(--c1, var(--accent)) 14%, #0d0f12);
+}
+
+.hub__main {
+  min-width: 0;
+}
+
+.hub__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 18px 0;
+}
+
+.hub__tabs > button {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
+
+.hub__tabs > button.is-active,
+.hub__tabs > button:hover {
+  color: #fff;
+  border-bottom-color: var(--accent);
+}
+
+.hub__tabs-add {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+  padding: 4px 0 6px;
+}
+
+.hub__tabs-add input {
+  width: 11rem;
+  padding: 6px 10px;
+  border: 1px solid #222;
+  background: #0d0f12;
+  color: var(--ink);
+}
+
+.hub__tabs-add input:focus {
+  outline: 1px solid var(--accent);
+}
+
+.hub__tabs-add button {
+  padding: 6px 12px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
+
+.hub__tabs-add button:hover {
+  border-color: #fff;
+}
+
+.players-empty {
+  margin: 0;
+  padding: 28px 20px;
+  border: 1px dashed #2a2a2a;
+  background: #0d0f12;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.notepad__meta {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.notepad__remove {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.notepad__remove:hover {
+  color: #fff;
+}
+
+.hub__body {
+  padding: 18px;
+}
+
+.hub__body--doc {
+  padding: 10px 28px 48px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 720px) {
+  .hub__shell {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .hub__sidebar {
+    padding: 12px 12px 0;
+    border-right: 0;
+    border-bottom: 1px solid #1c1c1c;
+  }
+
+  .hub__side-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    position: static;
+    gap: 2px;
+  }
+
+  .hub__side-nav a {
+    flex: 1 1 auto;
+    text-align: center;
+    border-left-width: 0;
+    border-bottom: 3px solid transparent;
+  }
+
+  .hub__side-nav a.is-active {
+    border-left-color: transparent;
+    border-bottom-color: var(--c1, var(--accent));
+  }
+
+  .hub__body--doc {
+    padding: 8px 16px 36px;
+  }
+
+  .hub__tabs-add {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+
+  .hub__tabs-add input {
+    flex: 1;
+    width: auto;
+  }
+}
+
