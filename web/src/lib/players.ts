@@ -1,3 +1,4 @@
+import { scheduleStoreFlush } from "./diskStore";
 import { noteIsEmpty } from "./notes";
 
 const PREFIX = "smash-grind.players";
@@ -36,9 +37,10 @@ export function listPlayers(slug: string): Player[] {
 function saveList(slug: string, players: Player[]): void {
   if (players.length === 0) {
     localStorage.removeItem(listKey(slug));
-    return;
+  } else {
+    localStorage.setItem(listKey(slug), JSON.stringify(players));
   }
-  localStorage.setItem(listKey(slug), JSON.stringify(players));
+  scheduleStoreFlush(slug);
 }
 
 function slugifyPlayer(name: string): string {
@@ -51,6 +53,10 @@ function slugifyPlayer(name: string): string {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "player"
   );
+}
+
+export function getPlayer(slug: string, playerId: string): Player | undefined {
+  return listPlayers(slug).find((player) => player.id === playerId);
 }
 
 export function addPlayer(slug: string, name: string): Player | null {
@@ -80,6 +86,7 @@ export function removePlayer(slug: string, playerId: string): void {
     listPlayers(slug).filter((player) => player.id !== playerId),
   );
   localStorage.removeItem(noteKey(slug, playerId));
+  scheduleStoreFlush(slug);
 }
 
 export function getPlayerNote(slug: string, playerId: string): string {
@@ -90,9 +97,10 @@ export function setPlayerNote(slug: string, playerId: string, value: string): vo
   const key = noteKey(slug, playerId);
   if (noteIsEmpty(value)) {
     localStorage.removeItem(key);
-    return;
+  } else {
+    localStorage.setItem(key, value);
   }
-  localStorage.setItem(key, value);
+  scheduleStoreFlush(slug);
 }
 
 export function fighterHasPlayerNotes(slug: string): boolean {

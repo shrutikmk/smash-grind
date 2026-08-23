@@ -1,0 +1,233 @@
+.coach-dock {
+  position: fixed;
+  right: 72px;
+  bottom: 20px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.coach-dock__toggle {
+  border: 1px solid #2a2d33;
+  background: #12141a;
+  color: #f2f4f8;
+  border-radius: 999px;
+  padding: 0.55rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.coach-dock__toggle:hover {
+  border-color: #4a5568;
+}
+
+.coach-dock__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #666;
+}
+
+.coach-dock__dot--ok {
+  background: #3dd68c;
+}
+
+.coach-dock__dot--warn {
+  background: #f0b429;
+}
+
+.coach-dock__panel {
+  width: min(400px, calc(100vw - 96px));
+  height: min(560px, calc(100vh - 100px));
+  display: flex;
+  flex-direction: column;
+  background: #0c0e12;
+  border: 1px solid #252830;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+}
+
+.coach-dock__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid #1c1f27;
+}
+
+.coach-dock__head p {
+  margin: 0.15rem 0 0;
+  color: #9aa3b2;
+  font-size: 0.85rem;
+  text-transform: capitalize;
+}
+
+.coach-dock__close {
+  border: 0;
+  background: transparent;
+  color: #9aa3b2;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.coach-dock__banner {
+  margin: 0.75rem 1rem 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background: #2a2110;
+  color: #f6e7b2;
+  font-size: 0.82rem;
+}
+
+.coach-dock__banner code {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+  word-break: break-all;
+}
+
+.coach-dock__messages {
+  flex: 1;
+  overflow: auto;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.coach-dock__empty p {
+  color: #9aa3b2;
+  margin: 0 0 0.75rem;
+}
+
+.coach-dock__empty ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.coach-dock__empty button {
+  width: 100%;
+  text-align: left;
+  border: 1px solid #2a2d33;
+  background: #14171e;
+  color: #e8ecf3;
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.coach-dock__empty button:hover {
+  border-color: #4a5568;
+}
+
+.coach-dock__msg--user {
+  align-self: flex-end;
+}
+
+.coach-dock__msg--assistant {
+  align-self: stretch;
+}
+
+.coach-dock__bubble {
+  white-space: pre-wrap;
+  background: #161a22;
+  border: 1px solid #242833;
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.coach-dock__msg--user .coach-dock__bubble {
+  background: #1a2740;
+  border-color: #2a3d63;
+}
+
+.coach-dock__cites {
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+}
+
+.coach-dock__cites a {
+  color: #8ec5ff;
+}
+
+.coach-dock__thumb {
+  display: block;
+  margin-top: 0.25rem;
+  width: 140px;
+  max-height: 80px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #000;
+}
+
+.coach-dock__error {
+  margin: 0 1rem;
+  color: #ff8e8e;
+  font-size: 0.82rem;
+}
+
+.coach-dock__form {
+  display: flex;
+  gap: 0.45rem;
+  padding: 0.75rem 1rem 1rem;
+  border-top: 1px solid #1c1f27;
+}
+
+.coach-dock__form input {
+  flex: 1;
+  border: 1px solid #2a2d33;
+  background: #10131a;
+  color: #f2f4f8;
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+}
+
+.coach-dock__form button {
+  border: 0;
+  background: #3b82f6;
+  color: #fff;
+  border-radius: 8px;
+  padding: 0 0.9rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.coach-dock__form button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 720px) {
+  .coach-dock {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .coach-dock__panel {
+    width: min(100vw - 24px, 400px);
+  }
+}

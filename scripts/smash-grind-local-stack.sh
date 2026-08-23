@@ -14,15 +14,35 @@
 #   SMASH_GRIND_WEB_WAIT_SEC=30
 #   SMASH_GRIND_MEDIA_PORT=5191
 #   SMASH_GRIND_MEDIA_WAIT_SEC=10
-#   SMASH_GRIND_MEDIA_DIR — uploaded note images/videos (default: $ROOT/data/media)
+#   SMASH_GRIND_DATA_DIR — local library root (default: $ROOT/data)
+#   SMASH_GRIND_MEDIA_DIR — uploaded note images/videos (default: $DATA_DIR/media)
+#   SMASH_GRIND_NOTES_DIR — fighter notes / lists JSON (default: $DATA_DIR/notes)
 #   SMASH_GRIND_VODS_PORT=5192
 #   SMASH_GRIND_VODS_WAIT_SEC=15
-#   SMASH_GRIND_VODS_DIR — downloaded study VODs (default: $ROOT/data/vods)
+#   SMASH_GRIND_VODS_DIR — downloaded study VODs (default: $DATA_DIR/vods)
 #   SMASH_GRIND_FRAMEDATA_PORT=5193
-#   SMASH_GRIND_FRAMEDATA_DIR — UFD SQLite + GIFs (default: $ROOT/data/framedata)
+#   SMASH_GRIND_FRAMEDATA_WAIT_SEC=15
+#   SMASH_GRIND_FRAMEDATA_DIR — Ultimate Frame Data archive (default: $DATA_DIR/framedata)
+#   SMASH_GRIND_BOXX_PORT=5194
+#   SMASH_GRIND_BOXX_WAIT_SEC=15
+#   SMASH_GRIND_BOXX_DIR — B0XX studio JSON + UF2 builds (default: $DATA_DIR/boxx)
+#   SMASH_GRIND_COACH_PORT=5195
+#   SMASH_GRIND_COACH_WAIT_SEC=15
+#   SMASH_GRIND_COACH_DIR — coach index/traces/threads (default: $DATA_DIR/coach)
+#   VLLM_14B_BASE_URL / VLLM_14B_MODEL — optional; otherwise discovers scheduler :8000 / gateway :8766
+#   BOXX_MACRO_ROOT — sibling boxx-macro repo (default: $ROOT/../boxx-macro)
+#
+# Matchup coach reuses the shared Qwen from the scheduler stack — this script never
+# starts mlx_vlm. Boot order: scheduler-local-stack.sh, then this script.
+#   SMASH_GRIND_SCRATCH_DIR — ffmpeg/yt-dlp temps (default: $DATA_DIR/scratch)
+#   SMASH_GRIND_CACHE_DIR — yt-dlp cache (default: $DATA_DIR/cache)
+#   SMASH_GRIND_COOKIES_DIR — cookies.txt exports (default: $DATA_DIR/cookies)
 #   SMASH_GRIND_VENV / LOCAL_STACK_VENV — Python venv with fastapi/yt-dlp
 #                                 (default: $ROOT/.venv; created + pip installed if missing)
 #   YOUTUBE_COOKIES_FILE / TWITCH_COOKIES_FILE — optional Netscape cookies.txt
+#   STARTGG_API_TOKEN / STARTGG_API_KEY — start.gg GraphQL token (home schedule rail)
+#                                 loaded from $ROOT/.env, else ../norcal-smash-pr-maker/.env
+#   SMASH_GRIND_STARTGG_USER — start.gg user slug, default e81679bd
 #
 # Runtime: Node.js + npm (Vite UI + media API) and Python (VOD downloader).
 # Binds to 127.0.0.1. No Docker. ffmpeg on PATH is required for link downloads.
@@ -32,6 +52,15 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATEDIR="$ROOT/scripts/.smash-grind-stack"
+
+load_root_env() {
+  local file="$ROOT/.env"
+  [[ -f "$file" ]] || return 0
+  set -a
+  # shellcheck disable=SC1090
+  source "$file"
+  set +a
+}
 PIDFILE="$STATEDIR/pids"
 LOGDIR="$STATEDIR/logs"
 WEB_DIR="$ROOT/web"
@@ -41,19 +70,33 @@ WEB_URL="http://127.0.0.1:${WEB_PORT}/"
 HEALTH_MARKER="Smash Grind"
 MEDIA_PORT="${SMASH_GRIND_MEDIA_PORT:-5191}"
 MEDIA_WAIT_SEC="${SMASH_GRIND_MEDIA_WAIT_SEC:-10}"
-MEDIA_DIR="${SMASH_GRIND_MEDIA_DIR:-$ROOT/data/media}"
+DATA_DIR="${SMASH_GRIND_DATA_DIR:-$ROOT/data}"
+MEDIA_DIR="${SMASH_GRIND_MEDIA_DIR:-$DATA_DIR/media}"
+NOTES_DIR="${SMASH_GRIND_NOTES_DIR:-$DATA_DIR/notes}"
 MEDIA_HEALTH="http://127.0.0.1:${MEDIA_PORT}/api/health"
 MEDIA_SCRIPT="$ROOT/server/media.mjs"
-FRAMEDATA_PORT="${SMASH_GRIND_FRAMEDATA_PORT:-5193}"
-FRAMEDATA_WAIT_SEC="${SMASH_GRIND_FRAMEDATA_WAIT_SEC:-10}"
-FRAMEDATA_DIR="${SMASH_GRIND_FRAMEDATA_DIR:-$ROOT/data/framedata}"
-FRAMEDATA_HEALTH="http://127.0.0.1:${FRAMEDATA_PORT}/api/framedata/health"
 VODS_PORT="${SMASH_GRIND_VODS_PORT:-5192}"
 VODS_WAIT_SEC="${SMASH_GRIND_VODS_WAIT_SEC:-15}"
-VODS_DIR="${SMASH_GRIND_VODS_DIR:-$ROOT/data/vods}"
+VODS_DIR="${SMASH_GRIND_VODS_DIR:-$DATA_DIR/vods}"
+SCRATCH_DIR="${SMASH_GRIND_SCRATCH_DIR:-$DATA_DIR/scratch}"
+CACHE_DIR="${SMASH_GRIND_CACHE_DIR:-$DATA_DIR/cache}"
+COOKIES_DIR="${SMASH_GRIND_COOKIES_DIR:-$DATA_DIR/cookies}"
 VODS_HEALTH="http://127.0.0.1:${VODS_PORT}/api/vods/health"
+FRAMEDATA_PORT="${SMASH_GRIND_FRAMEDATA_PORT:-5193}"
+FRAMEDATA_WAIT_SEC="${SMASH_GRIND_FRAMEDATA_WAIT_SEC:-15}"
+FRAMEDATA_DIR="${SMASH_GRIND_FRAMEDATA_DIR:-$DATA_DIR/framedata}"
+FRAMEDATA_HEALTH="http://127.0.0.1:${FRAMEDATA_PORT}/api/framedata/health"
+BOXX_PORT="${SMASH_GRIND_BOXX_PORT:-5194}"
+BOXX_WAIT_SEC="${SMASH_GRIND_BOXX_WAIT_SEC:-15}"
+BOXX_DIR="${SMASH_GRIND_BOXX_DIR:-$DATA_DIR/boxx}"
+BOXX_HEALTH="http://127.0.0.1:${BOXX_PORT}/api/boxx/health"
+BOXX_MACRO_ROOT="${BOXX_MACRO_ROOT:-$ROOT/../boxx-macro}"
+COACH_PORT="${SMASH_GRIND_COACH_PORT:-5195}"
+COACH_WAIT_SEC="${SMASH_GRIND_COACH_WAIT_SEC:-15}"
+COACH_DIR="${SMASH_GRIND_COACH_DIR:-$DATA_DIR/coach}"
+COACH_HEALTH="http://127.0.0.1:${COACH_PORT}/api/coach/health"
 
-# Python venv for VODs + framedata (fastapi, yt-dlp, beautifulsoup4).
+# Python venv for the VOD downloader (fastapi + yt-dlp).
 # Resolution: SMASH_GRIND_VENV → LOCAL_STACK_VENV → $ROOT/.venv (created if missing).
 ensure_stack_venv() {
   local venv="${SMASH_GRIND_VENV:-${LOCAL_STACK_VENV:-$ROOT/.venv}}"
@@ -83,8 +126,8 @@ ensure_stack_venv() {
     # shellcheck disable=SC1090
     source "$activate"
   fi
-  if ! command -v uvicorn >/dev/null 2>&1 || ! python3 -c "import bs4" >/dev/null 2>&1; then
-    echo "Installing Python dependencies (fastapi, yt-dlp, beautifulsoup4) ..."
+  if ! command -v uvicorn >/dev/null 2>&1; then
+    echo "Installing Python VOD dependencies ..."
     python3 -m pip install -r "$ROOT/requirements.txt"
   fi
 }
@@ -157,18 +200,32 @@ wait_ok() {
 print_ready_banner() {
   echo ""
   echo "Stack started."
-  echo "  Web UI:         $WEB_URL"
-  echo "  Media API:      http://127.0.0.1:${MEDIA_PORT}/api/health"
-  echo "  VOD API:        http://127.0.0.1:${VODS_PORT}/api/vods/health"
-  echo "  Frame data API: http://127.0.0.1:${FRAMEDATA_PORT}/api/framedata/health"
-  echo "  Media dir:      $MEDIA_DIR"
-  echo "  VODs dir:       $VODS_DIR"
-  echo "  Frame data dir: $FRAMEDATA_DIR"
+  echo "  Web UI:    $WEB_URL"
+  echo "  Media API: http://127.0.0.1:${MEDIA_PORT}/api/health"
+  echo "  VOD API:   http://127.0.0.1:${VODS_PORT}/api/vods/health"
+  echo "  Framedata: http://127.0.0.1:${FRAMEDATA_PORT}/api/framedata/health"
+  echo "  B0XX API:  http://127.0.0.1:${BOXX_PORT}/api/boxx/health"
+  echo "  Coach API: http://127.0.0.1:${COACH_PORT}/api/coach/health"
+  echo "  Library:   $DATA_DIR"
+  echo "  Media dir: $MEDIA_DIR"
+  echo "  Notes dir: $NOTES_DIR"
+  echo "  VODs dir:  $VODS_DIR"
+  echo "  Frame dir: $FRAMEDATA_DIR"
+  echo "  B0XX dir:  $BOXX_DIR"
+  echo "  Coach dir: $COACH_DIR"
   echo "  Logs:      $LOGDIR"
   echo "  Stop:      $0 stop"
   echo "  Restart:   $0 restart"
   if [[ -z "${SMASH_GRIND_STACK_FOREGROUND:-}" ]]; then
     echo "  Tail logs: $0 logs"
+  fi
+  # Soft reminder if the shared LLM is down (coach still serves retrieve).
+  local coach_llm
+  coach_llm="$(curl -sf --connect-timeout 1 --max-time 2 "$COACH_HEALTH" 2>/dev/null || true)"
+  if [[ -n "$coach_llm" ]] && ! grep -q '"llm_ok": true' <<<"$coach_llm"; then
+    echo ""
+    echo "  Note: coach llm_ok is false. Start the shared model first:"
+    echo "    $HOME/projects/scheduler/scripts/scheduler-local-stack.sh start"
   fi
 }
 
@@ -216,15 +273,22 @@ cmd_stop() {
     rm -f "$PIDFILE"
   fi
   free_port "$WEB_PORT"
-  free_port "$VODS_PORT"
+  free_port "$COACH_PORT"
+  free_port "$BOXX_PORT"
   free_port "$FRAMEDATA_PORT"
+  free_port "$VODS_PORT"
   free_port "$MEDIA_PORT"
   echo "Stop complete."
 }
 
 cmd_start() {
-  mkdir -p "$LOGDIR" "$STATEDIR" "$MEDIA_DIR" "$VODS_DIR" "$FRAMEDATA_DIR"
-  touch "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log"
+  mkdir -p "$LOGDIR" "$STATEDIR" \
+    "$MEDIA_DIR/images" "$MEDIA_DIR/videos" "$MEDIA_DIR/clips" "$NOTES_DIR" \
+    "$VODS_DIR" "$SCRATCH_DIR/clips" "$SCRATCH_DIR/downloads" \
+    "$CACHE_DIR/yt-dlp" "$COOKIES_DIR" "$FRAMEDATA_DIR" "$BOXX_DIR/builds" \
+    "$COACH_DIR/threads"
+  touch "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log" \
+    "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
 
   if [[ -f "$PIDFILE" ]]; then
     local any_alive=0
@@ -258,13 +322,16 @@ cmd_start() {
   free_port "$MEDIA_PORT"
   free_port "$VODS_PORT"
   free_port "$FRAMEDATA_PORT"
+  free_port "$BOXX_PORT"
+  free_port "$COACH_PORT"
   free_port "$WEB_PORT"
 
   echo "Starting media API on port $MEDIA_PORT (log: $LOGDIR/media.log) ..."
   local media_pid
   media_pid="$(
     LOGFILE="$LOGDIR/media.log" MEDIA_SCRIPT="$MEDIA_SCRIPT" \
-    SMASH_GRIND_MEDIA_PORT="$MEDIA_PORT" SMASH_GRIND_MEDIA_DIR="$MEDIA_DIR" python3 - <<'PY'
+    SMASH_GRIND_MEDIA_PORT="$MEDIA_PORT" SMASH_GRIND_DATA_DIR="$DATA_DIR" \
+    SMASH_GRIND_MEDIA_DIR="$MEDIA_DIR" SMASH_GRIND_NOTES_DIR="$NOTES_DIR" python3 - <<'PY'
 import os
 import subprocess
 
@@ -301,7 +368,9 @@ PY
   local vods_pid
   vods_pid="$(
     LOGFILE="$LOGDIR/vods.log" ROOT="$ROOT" VODS_PORT="$VODS_PORT" \
-    SMASH_GRIND_VODS_DIR="$VODS_DIR" python3 - <<'PY'
+    SMASH_GRIND_DATA_DIR="$DATA_DIR" SMASH_GRIND_VODS_DIR="$VODS_DIR" \
+    SMASH_GRIND_SCRATCH_DIR="$SCRATCH_DIR" SMASH_GRIND_CACHE_DIR="$CACHE_DIR" \
+    SMASH_GRIND_COOKIES_DIR="$COOKIES_DIR" python3 - <<'PY'
 import os
 import subprocess
 
@@ -346,7 +415,7 @@ PY
   local framedata_pid
   framedata_pid="$(
     LOGFILE="$LOGDIR/framedata.log" ROOT="$ROOT" FRAMEDATA_PORT="$FRAMEDATA_PORT" \
-    SMASH_GRIND_FRAMEDATA_DIR="$FRAMEDATA_DIR" python3 - <<'PY'
+    SMASH_GRIND_DATA_DIR="$DATA_DIR" SMASH_GRIND_FRAMEDATA_DIR="$FRAMEDATA_DIR" python3 - <<'PY'
 import os
 import subprocess
 
@@ -387,13 +456,106 @@ PY
     exit 1
   fi
 
+  echo "Starting B0XX studio API on port $BOXX_PORT (log: $LOGDIR/boxx.log) ..."
+  local boxx_pid
+  boxx_pid="$(
+    LOGFILE="$LOGDIR/boxx.log" ROOT="$ROOT" BOXX_PORT="$BOXX_PORT" \
+    SMASH_GRIND_DATA_DIR="$DATA_DIR" SMASH_GRIND_BOXX_DIR="$BOXX_DIR" \
+    BOXX_MACRO_ROOT="$BOXX_MACRO_ROOT" python3 - <<'PY'
+import os
+import subprocess
+
+cmd = [
+    "uvicorn",
+    "server.boxx.app:app",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    os.environ["BOXX_PORT"],
+]
+log = open(os.environ["LOGFILE"], "a")
+proc = subprocess.Popen(
+    cmd,
+    stdin=subprocess.DEVNULL,
+    stdout=log,
+    stderr=subprocess.STDOUT,
+    start_new_session=True,
+    cwd=os.environ["ROOT"],
+    env={**os.environ},
+)
+print(proc.pid)
+PY
+  )"
+  echo "boxx $boxx_pid" >>"$PIDFILE"
+
+  sleep 0.4
+  if ! kill -0 "$boxx_pid" 2>/dev/null; then
+    echo "error: boxx exited right after start. See $LOGDIR/boxx.log" >&2
+    tail -n 80 "$LOGDIR/boxx.log" >&2 || true
+    cmd_stop || true
+    exit 1
+  fi
+  if ! wait_ok "$BOXX_HEALTH" "B0XX studio API" "$BOXX_WAIT_SEC" "$boxx_pid"; then
+    echo "B0XX log tail ($LOGDIR/boxx.log):" >&2
+    tail -n 60 "$LOGDIR/boxx.log" 2>/dev/null || true
+    cmd_stop || true
+    exit 1
+  fi
+
+  echo "Starting coach API on port $COACH_PORT (log: $LOGDIR/coach.log) ..."
+  local coach_pid
+  coach_pid="$(
+    LOGFILE="$LOGDIR/coach.log" ROOT="$ROOT" COACH_PORT="$COACH_PORT" \
+    SMASH_GRIND_DATA_DIR="$DATA_DIR" SMASH_GRIND_COACH_DIR="$COACH_DIR" \
+    SMASH_GRIND_NOTES_DIR="$NOTES_DIR" SMASH_GRIND_FRAMEDATA_DIR="$FRAMEDATA_DIR" python3 - <<'PY'
+import os
+import subprocess
+
+cmd = [
+    "uvicorn",
+    "server.coach.app:app",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    os.environ["COACH_PORT"],
+]
+log = open(os.environ["LOGFILE"], "a")
+proc = subprocess.Popen(
+    cmd,
+    stdin=subprocess.DEVNULL,
+    stdout=log,
+    stderr=subprocess.STDOUT,
+    start_new_session=True,
+    cwd=os.environ["ROOT"],
+    env={**os.environ},
+)
+print(proc.pid)
+PY
+  )"
+  echo "coach $coach_pid" >>"$PIDFILE"
+
+  sleep 0.4
+  if ! kill -0 "$coach_pid" 2>/dev/null; then
+    echo "error: coach exited right after start. See $LOGDIR/coach.log" >&2
+    tail -n 80 "$LOGDIR/coach.log" >&2 || true
+    cmd_stop || true
+    exit 1
+  fi
+  if ! wait_ok "$COACH_HEALTH" "coach API" "$COACH_WAIT_SEC" "$coach_pid"; then
+    echo "Coach log tail ($LOGDIR/coach.log):" >&2
+    tail -n 60 "$LOGDIR/coach.log" 2>/dev/null || true
+    cmd_stop || true
+    exit 1
+  fi
+
   echo "Starting web UI on port $WEB_PORT (log: $LOGDIR/web.log) ..."
   # New session so Vite survives the launching shell (agent/CI process-group cleanup).
   local web_pid
   web_pid="$(
     LOGFILE="$LOGDIR/web.log" WEB_DIR="$WEB_DIR" WEB_PORT="$WEB_PORT" \
     SMASH_GRIND_MEDIA_PORT="$MEDIA_PORT" SMASH_GRIND_VODS_PORT="$VODS_PORT" \
-    SMASH_GRIND_FRAMEDATA_PORT="$FRAMEDATA_PORT" python3 - <<'PY'
+    SMASH_GRIND_FRAMEDATA_PORT="$FRAMEDATA_PORT" SMASH_GRIND_BOXX_PORT="$BOXX_PORT" \
+    SMASH_GRIND_COACH_PORT="$COACH_PORT" python3 - <<'PY'
 import os
 import subprocess
 
@@ -443,9 +605,11 @@ cmd_logs() {
     exit 1
   fi
   mkdir -p "$LOGDIR"
-  touch "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log"
+  touch "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log" \
+    "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
   echo "Tailing logs (Ctrl+C stops tail only). Logs: $LOGDIR"
-  tail -n 50 -f "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log"
+  tail -n 50 -f "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" \
+    "$LOGDIR/framedata.log" "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
 }
 
 cleanup_run() {
@@ -456,18 +620,22 @@ cmd_run() {
   trap cleanup_run INT TERM EXIT
   SMASH_GRIND_STACK_FOREGROUND=1 cmd_start
   echo "Tailing logs (Ctrl+C stops the stack). Logs: $LOGDIR"
-  tail -n 0 -f "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log"
+  tail -n 0 -f "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" \
+    "$LOGDIR/framedata.log" "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
 }
 
 usage() {
-  sed -n '2,20p' "$0" | sed 's/^# *//'
+  sed -n '2,36p' "$0" | sed 's/^# *//'
   exit 1
 }
 
 main() {
   local cmd="${1:-}"
   case "$cmd" in
-    start | restart | run) ensure_stack_venv ;;
+    start | restart | run)
+      load_root_env
+      ensure_stack_venv
+      ;;
   esac
   case "$cmd" in
     start) cmd_start ;;

@@ -14,6 +14,7 @@ type Mode = "link" | "upload";
 type Props = {
   open: boolean;
   onClose: () => void;
+  initialMode?: Mode;
   onCreate: (draft: {
     title: string;
     origin: Vod["origin"];
@@ -28,8 +29,8 @@ type Props = {
   }) => void;
 };
 
-export default function VodDialog({ open, onClose, onCreate }: Props) {
-  const [mode, setMode] = useState<Mode>("link");
+export default function VodDialog({ open, onClose, onCreate, initialMode = "link" }: Props) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
   const [timestamps, setTimestamps] = useState<VodTimestamp[]>([emptyTimestamp()]);
@@ -41,12 +42,13 @@ export default function VodDialog({ open, onClose, onCreate }: Props) {
   const [cookiesRequired, setCookiesRequired] = useState(false);
   const [cookiesMessage, setCookiesMessage] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cookiesRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    setMode("link");
+    setMode(initialMode);
     setTitle("");
     setUrl("");
     setTimestamps([emptyTimestamp()]);
@@ -57,9 +59,12 @@ export default function VodDialog({ open, onClose, onCreate }: Props) {
     setFileName("");
     setCookiesRequired(false);
     setCookiesMessage("");
-    const id = window.setTimeout(() => titleRef.current?.focus(), 20);
+    const id = window.setTimeout(() => {
+      if (initialMode === "upload") return;
+      (urlRef.current ?? titleRef.current)?.focus();
+    }, 20);
     return () => window.clearTimeout(id);
-  }, [open]);
+  }, [open, initialMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -214,6 +219,7 @@ export default function VodDialog({ open, onClose, onCreate }: Props) {
             <label className="video-dialog__field">
               <span>Video link</span>
               <input
+                ref={urlRef}
                 type="url"
                 value={url}
                 disabled={uploading || loadingInfo}
@@ -343,7 +349,10 @@ export default function VodDialog({ open, onClose, onCreate }: Props) {
 
         {cookiesRequired ? (
           <div className="vod-dialog__cookies">
-            <p>YouTube needs a cookies.txt export from a logged-in browser session.</p>
+            <p>
+              YouTube rejected the request. Export a Netscape <code>cookies.txt</code> while logged into YouTube, then
+              upload it here. Smash Grind also reuses the video downloader cookies file if one is already there.
+            </p>
             <input
               ref={cookiesRef}
               type="file"
@@ -355,7 +364,7 @@ export default function VodDialog({ open, onClose, onCreate }: Props) {
               }}
             />
             <button type="button" onClick={() => cookiesRef.current?.click()}>
-              Upload cookies.txt
+              Upload and validate
             </button>
             {cookiesMessage ? <p>{cookiesMessage}</p> : null}
           </div>

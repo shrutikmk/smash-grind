@@ -1,0 +1,90 @@
+.boxx-visual {
+  width: 100%;
+  max-width: 960px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+  user-select: none;
+}
+
+.boxx-visual__shell {
+  fill: #0d0f12;
+  stroke: #2a323a;
+  stroke-width: 2;
+}
+
+.boxx-visual__brand {
+  fill: #3a4550;
+  font-family: var(--font);
+  font-size: 11px;
+  letter-spacing: 0.28em;
+}
+
+.boxx-visual__start-caption {
+  fill: #6a7580;
+  font-family: var(--font);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.boxx-visual__zone {
+  fill: rgba(142, 180, 212, 0.04);
+  stroke: #1e262e;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.boxx-visual__btn {
+  cursor: pointer;
+}
+
+.boxx-visual__btn circle {
+  fill: #161a1f;
+  stroke: #3a4550;
+  stroke-width: 1.5;
+  transition: fill 0.08s ease, stroke 0.08s ease, filter 0.08s ease;
+}
+
+.boxx-visual__btn text {
+  fill: #9aa3ad;
+  font-family: var(--font);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.boxx-visual__btn--mod circle {
+  stroke: #8eb4d4;
+}
+
+.boxx-visual__btn--selected circle {
+  fill: #1a2834;
+  stroke: #c8e0f4;
+  filter: drop-shadow(0 0 6px rgba(142, 180, 212, 0.45));
+}
+
+.boxx-visual__btn--lit circle {
+  fill: #2a4a62;
+  stroke: #b8d8f0;
+  filter: drop-shadow(0 0 10px rgba(142, 180, 212, 0.7));
+}
+
+.boxx-visual__btn--lit text {
+  fill: #e8f2fa;
+}
+
+.boxx-visual__stick {
+  fill: #8eb4d4;
+  stroke: #e8f2fa;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.boxx-visual__cstick {
+  fill: #f0c14a;
+  stroke: #fff3c4;
+  stroke-width: 1;
+  pointer-events: none;
+}

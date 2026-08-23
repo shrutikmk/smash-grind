@@ -22,6 +22,11 @@ export type DownloadEvent = {
   cookies_required?: boolean;
   file_path?: string;
   error?: string;
+  id?: string;
+  url?: string;
+  mime?: string;
+  name?: string;
+  size?: number;
 };
 
 type ApiErrorBody = {
@@ -40,6 +45,86 @@ function apiMessage(data: ApiErrorBody, fallback: string): string {
 export function apiCookiesRequired(data: ApiErrorBody): boolean {
   const detail = data.detail;
   return Boolean(detail && typeof detail === "object" && detail.cookies_required);
+}
+
+export async function clipVod(
+  body: {
+    vodId: string;
+    start: string;
+    end: string;
+    title?: string;
+    url?: string;
+    mediaId?: string;
+    sourceOffset?: number;
+  },
+  onProgress?: (text: string) => void,
+): Promise<{ id: string; url: string; mime: string; name: string; size: number }> {
+  const res = await fetch("/api/vods/clip", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      vod_id: body.vodId,
+      start: body.start,
+      end: body.end,
+      title: body.title ?? "",
+      url: body.url ?? "",
+      media_id: body.mediaId ?? "",
+      source_offset: body.sourceOffset ?? 0,
+    }),
+  });
+  const data = (await res.json()) as {
+    job_id?: string;
+    id?: string;
+    url?: string;
+    mime?: string;
+    name?: string;
+    size?: number;
+  } & ApiErrorBody;
+  if (!res.ok) {
+    const error = new Error(apiMessage(data, "Clip failed")) as Error & { cookiesRequired?: boolean };
+    error.cookiesRequired = apiCookiesRequired(data);
+    throw error;
+  }
+  if (data.id && data.url && !data.job_id) {
+    return {
+      id: data.id,
+      url: data.url,
+      mime: data.mime ?? "video/mp4",
+      name: data.name ?? "clip.mp4",
+      size: data.size ?? 0,
+    };
+  }
+  if (!data.job_id) {
+    throw new Error("Clip failed to start");
+  }
+
+  return new Promise((resolve, reject) => {
+    const stop = watchVodDownload(data.job_id as string, (event) => {
+      if (event.type === "progress") {
+        onProgress?.(event.status_text || `Clipping ${Math.round(event.percent ?? 0)}%`);
+      }
+      if (event.type === "clip_done" && event.id && event.url) {
+        stop();
+        resolve({
+          id: event.id,
+          url: event.url,
+          mime: event.mime ?? "video/mp4",
+          name: event.name ?? "clip.mp4",
+          size: event.size ?? 0,
+        });
+      }
+      if (event.type === "segment_error") {
+        stop();
+        const error = new Error(event.message || "Clip failed") as Error & { cookiesRequired?: boolean };
+        error.cookiesRequired = Boolean(event.cookies_required);
+        reject(error);
+      }
+      if (event.type === "job_done" && event.error) {
+        stop();
+        reject(new Error(event.error));
+      }
+    });
+  });
 }
 
 export async function fetchVodInfo(url: string): Promise<VodInfo> {
@@ -122,4 +207,16 @@ export async function uploadYoutubeCookies(file: File): Promise<string> {
     throw new Error(apiMessage(data, "Cookies upload failed"));
   }
   return data.message || "Cookies saved.";
+}
+
+export type YoutubeCookiesStatus = {
+  configured: boolean;
+  path?: string | null;
+  source?: "smash-grind" | "video-scraper" | "custom" | null;
+};
+
+export async function fetchYoutubeCookiesStatus(): Promise<YoutubeCookiesStatus> {
+  const res = await fetch("/api/vods/youtube/cookies/status");
+  if (!res.ok) return { configured: false };
+  return (await res.json()) as YoutubeCookiesStatus;
 }

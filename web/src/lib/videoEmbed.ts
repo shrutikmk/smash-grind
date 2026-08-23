@@ -75,6 +75,17 @@ export function parseVideoUrl(raw: string): ParsedVideo | null {
   return null;
 }
 
+export function youtubeWatchEmbedSrc(videoId: string, startSeconds = 0): string {
+  const start = Math.max(0, Math.floor(startSeconds));
+  const params = new URLSearchParams();
+  if (start > 0) params.set("start", String(start));
+  params.set("rel", "0");
+  params.set("modestbranding", "1");
+  params.set("playsinline", "1");
+  const query = params.toString();
+  return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}${query ? `?${query}` : ""}`;
+}
+
 export function embedSrc(
   kind: VideoKind,
   src: string,

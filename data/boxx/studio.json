@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "y-roa-ms",
+      "name": "Y — RoA + MS A/L",
+      "pluginHold": "y",
+      "buttons": {
+        "ms": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "neutral", "digital": ["a"] },
+            { "stick": "neutral", "digital": ["l"] }
+          ]
+        }
+      }
+    },
+    {
+      "id": "x-directional",
+      "name": "X — Directional macros",
+      "pluginHold": "x",
+      "buttons": {
+        "ls": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "left", "digital": [] },
+            { "stick": "upLeft", "digital": [] },
+            { "stick": "left", "digital": [] },
+            { "stick": "downLeft", "digital": [] }
+          ]
+        },
+        "ms": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "right", "digital": [] },
+            { "stick": "upRight", "digital": [] },
+            { "stick": "right", "digital": [] },
+            { "stick": "downRight", "digital": [] }
+          ]
+        },
+        "mx": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "up", "digital": [] },
+            { "stick": "upRight", "digital": [] },
+            { "stick": "up", "digital": [] },
+            { "stick": "upLeft", "digital": [] }
+          ]
+        },
+        "my": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "down", "digital": [] },
+            { "stick": "downRight", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "downLeft", "digital": [] }
+          ]
+        }
+      }
+    },
+    {
+      "id": "z-mx-arc",
+      "name": "Z — Y clone + MX arc",
+      "pluginHold": "z",
+      "buttons": {
+        "ms": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "neutral", "digital": ["a"] },
+            { "stick": "neutral", "digital": ["l"] }
+          ]
+        },
+        "mx": {
+          "kind": "holdLoop",
+          "frames": [
+            { "stick": "up", "digital": [] },
+            { "stick": "upLeft", "digital": [] },
+            { "stick": "up", "digital": [] },
+            { "stick": "upRight", "digital": [] }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ls-fgc",
+      "name": "LS — FGC one-shots",
+      "pluginHold": "ls",
+      "buttons": {
+        "mx": {
+          "kind": "oneShot",
+          "frames": [
+            { "stick": "neutral", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "right", "digital": [] },
+            { "stick": "left", "digital": ["b"] }
+          ]
+        },
+        "my": {
+          "kind": "oneShot",
+          "frames": [
+            { "stick": "neutral", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "left", "digital": [] },
+            { "stick": "right", "digital": ["b"] }
+          ]
+        },
+        "ls": {
+          "kind": "oneShot",
+          "frames": [
+            { "stick": "neutral", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "left", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "left", "digital": ["b"] }
+          ]
+        },
+        "ms": {
+          "kind": "oneShot",
+          "frames": [
+            { "stick": "neutral", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "right", "digital": [] },
+            { "stick": "down", "digital": [] },
+            { "stick": "right", "digital": ["b"] }
+          ]
+        }
+      }
+    }
+  ]
+}

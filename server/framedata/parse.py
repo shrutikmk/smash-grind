@@ -62,6 +62,11 @@ UFD_TO_FIGHTER = {
     "pyra": "pyra-mythra",
     "mythra": "pyra-mythra",
     "minmin": "min-min",
+    "daisy": "peach",
+    "dark_samus": "samus",
+    "dark_pit": "pit",
+    "simon": "belmonts",
+    "richter": "belmonts",
 }
 
 UFD_FORM = {
@@ -70,6 +75,11 @@ UFD_FORM = {
     "pt_charizard": "charizard",
     "pyra": "pyra",
     "mythra": "mythra",
+    "daisy": "daisy",
+    "dark_samus": "dark-samus",
+    "dark_pit": "dark-pit",
+    "simon": "simon",
+    "richter": "richter",
 }
 
 SKIP_ROSTER_HREFS = {
@@ -88,6 +98,9 @@ class AssetRef:
     label: str
     rel_path: str
     variant: str = "standard"
+    # True when the path was derived from a sibling rather than read off the page,
+    # so the file may not exist upstream.
+    synthesized: bool = False
 
 
 @dataclass
@@ -263,7 +276,7 @@ def parse_assets(hitbox: Tag | None) -> list[AssetRef]:
         assets.append(AssetRef(label=label, rel_path=rel, variant=_asset_variant(rel)))
         id_path = _id_variant_path(rel)
         if id_path:
-            assets.append(AssetRef(label=label, rel_path=id_path, variant="id"))
+            assets.append(AssetRef(label=label, rel_path=id_path, variant="id", synthesized=True))
         label = ""
     return assets
 

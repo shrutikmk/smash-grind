@@ -75,20 +75,34 @@ def quote_asset_url(url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
 
 
-def download_asset(rel_path: str, dest: Path, force: bool) -> tuple[str, int | None, str | None, str | None]:
+def download_priority(rel_path: str) -> tuple[int, str]:
+    """Fetch the GIFs the UI shows before the much larger hitbox-ID variants."""
+    return (1 if rel_path.startswith("hitboxes-id/") else 0, rel_path)
+
+
+def download_asset(
+    rel_path: str, dest: Path, force: bool, attempts: int = 3
+) -> tuple[str, int | None, str | None, str | None]:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and dest.stat().st_size > 0 and not force:
         data = dest.read_bytes()
         return rel_path, len(data), hashlib.sha256(data).hexdigest(), None
     url = quote_asset_url(absolute_asset_url(rel_path))
-    try:
-        data = fetch_bytes(url)
-    except urllib.error.HTTPError as exc:
-        return rel_path, None, None, f"HTTP {exc.code}"
-    except urllib.error.URLError as exc:
-        return rel_path, None, None, str(exc.reason)
-    dest.write_bytes(data)
-    return rel_path, len(data), hashlib.sha256(data).hexdigest(), None
+    error = "unknown error"
+    for attempt in range(attempts):
+        try:
+            data = fetch_bytes(url)
+        except urllib.error.HTTPError as exc:
+            # 404/300 mean the file simply is not there; retrying will not help.
+            return rel_path, None, None, f"HTTP {exc.code}"
+        except Exception as exc:  # dropped connections, timeouts, DNS blips
+            error = getattr(exc, "reason", None) or f"{type(exc).__name__}: {exc}"
+            if attempt < attempts - 1:
+                time.sleep(1.5 * (attempt + 1))
+            continue
+        dest.write_bytes(data)
+        return rel_path, len(data), hashlib.sha256(data).hexdigest(), None
+    return rel_path, None, None, str(error)
 
 
 def replace_character(conn, page: CharacterPage, asset_meta: dict[str, tuple[int | None, str | None]]) -> None:
@@ -139,7 +153,10 @@ def replace_character(conn, page: CharacterPage, asset_meta: dict[str, tuple[int
             ),
         )
         move_id = cur.lastrowid
-        for asset_index, asset in enumerate(move.assets):
+        asset_index = 0
+        for asset in move.assets:
+            if asset.synthesized and asset.rel_path not in asset_meta:
+                continue
             size, digest = asset_meta.get(asset.rel_path, (None, None))
             kind = Path(asset.rel_path).suffix.lstrip(".").lower() or "bin"
             conn.execute(
@@ -160,6 +177,7 @@ def replace_character(conn, page: CharacterPage, asset_meta: dict[str, tuple[int
                     digest,
                 ),
             )
+            asset_index += 1
 
 
 def replace_stats(conn, tables) -> None:
@@ -255,13 +273,16 @@ def main() -> int:
         log(f"Assets to fetch: {len(asset_rels)} (workers={args.workers})")
         jobs = []
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-            for rel in sorted(asset_rels):
+            for rel in sorted(asset_rels, key=download_priority):
                 dest = ASSETS_DIR / rel
                 jobs.append(pool.submit(download_asset, rel, dest, args.force_assets))
             done = 0
             missing = 0
             for fut in as_completed(jobs):
-                rel, size, digest, err = fut.result()
+                try:
+                    rel, size, digest, err = fut.result()
+                except Exception as exc:  # never lose a long run to one bad asset
+                    rel, size, digest, err = "?", None, None, f"{type(exc).__name__}: {exc}"
                 done += 1
                 if err:
                     missing += 1

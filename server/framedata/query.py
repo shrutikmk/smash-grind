@@ -6,6 +6,18 @@ import sqlite3
 
 from .search import expand_move_query
 
+# Combined roster pages still stored under the old UFD / echo slugs.
+FIGHTER_SLUG_PAGES = {
+    "samus": ("samus", "dark-samus"),
+    "pit": ("pit", "dark-pit"),
+    "peach": ("peach", "daisy"),
+    "belmonts": ("belmonts", "simon", "richter"),
+}
+
+
+def page_slugs_for(fighter_slug: str) -> tuple[str, ...]:
+    return FIGHTER_SLUG_PAGES.get(fighter_slug, (fighter_slug,))
+
 
 def as_dict(row: sqlite3.Row | None) -> dict:
     return dict(row) if row else {}
@@ -27,18 +39,27 @@ def list_characters(conn: sqlite3.Connection) -> list[dict]:
 def match_characters(conn: sqlite3.Connection, token: str) -> list[sqlite3.Row]:
     token = token.strip().lower()
     compact = token.replace(" ", "-").replace("_", "-")
+    slugs = page_slugs_for(compact)
+    marks = ",".join("?" * len(slugs))
     return conn.execute(
-        """
+        f"""
         SELECT * FROM characters
-        WHERE lower(ufd_slug) = ?
-           OR lower(fighter_slug) = ?
+        WHERE lower(ufd_slug) IN ({marks})
+           OR lower(fighter_slug) IN ({marks})
            OR lower(form) = ?
            OR lower(name) = ?
            OR lower(replace(name, ' ', '-')) = ?
            OR lower(name) LIKE ?
         ORDER BY name
         """,
-        (token.replace("-", "_"), compact, token, token, compact, f"%{token}%"),
+        (
+            *(item.replace("-", "_") for item in slugs),
+            *slugs,
+            token,
+            token,
+            compact,
+            f"%{token}%",
+        ),
     ).fetchall()
 
 

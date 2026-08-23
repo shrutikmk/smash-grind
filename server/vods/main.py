@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
+import threading
+import uuid
 from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import downloader as downloader_mod
+from ..localstore import (
+    DATA_DIR,
+    SCRATCH_DOWNLOADS_DIR,
+    VODS_DIR,
+    delete_vod,
+    find_media,
+    find_vod,
+    migrate_all,
+    scratch_clip_path,
+    vod_path,
+)
+from .clip import clip_local_file, write_media_mp4
 from .downloader import (
     VodError,
     YouTubeCookiesError,
@@ -21,16 +34,16 @@ from .downloader import (
     get_youtube_cookies_file,
     parse_video_url,
     save_youtube_cookies,
+    youtube_cookies_source,
 )
 from .jobs import JobStatus, job_store
 from .timestamps import TimeRange, TimestampError, format_timestamp, parse_range, parse_timestamp
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-VODS_DIR = Path(os.environ.get("SMASH_GRIND_VODS_DIR", ROOT / "data" / "vods"))
-VODS_DIR.mkdir(parents=True, exist_ok=True)
-
-# Point the copied downloader at our media folder (not ~/Downloads).
-downloader_mod.DOWNLOADS_DIR = VODS_DIR
+# Keep every download, clip temp, cookie, and yt-dlp cache inside the repo.
+downloader_mod.DOWNLOADS_DIR = SCRATCH_DOWNLOADS_DIR
+_migrated = migrate_all()
+if any(_migrated.values()):
+    print(f"Migrated local library leftovers: {_migrated}", flush=True)
 
 SAFE_ID = re.compile(r"^[a-f0-9]{8,64}$")
 
@@ -49,6 +62,16 @@ class DownloadRequest(BaseModel):
     title: str = Field(default="vod", max_length=200)
 
 
+class ClipRequest(BaseModel):
+    vod_id: str = Field(min_length=8, max_length=64)
+    start: str
+    end: str
+    title: str = Field(default="", max_length=200)
+    url: str = ""
+    media_id: str = ""
+    source_offset: float = 0
+
+
 def _http_error(exc: VodError) -> HTTPException:
     detail: dict[str, object] = {"message": str(exc)}
     if isinstance(exc, YouTubeCookiesError):
@@ -59,7 +82,18 @@ def _http_error(exc: VodError) -> HTTPException:
 def _vod_path(vod_id: str) -> Path:
     if not SAFE_ID.match(vod_id):
         raise HTTPException(status_code=400, detail={"message": "Invalid VOD id"})
-    return VODS_DIR / f"{vod_id}.mp4"
+    return find_vod(vod_id) or vod_path(vod_id)
+
+
+def _media_path(media_id: str) -> Path | None:
+    if not SAFE_ID.match(media_id):
+        raise HTTPException(status_code=400, detail={"message": "Invalid media id"})
+    return find_media(media_id)
+
+
+def _clip_label(start: str, end: str, title: str) -> str:
+    base = title.strip() or "clip"
+    return f"{base} {start}-{end}.mp4"
 
 
 def _resolve_range(start: str, end: str, *, max_duration: float | None, is_live: bool) -> TimeRange:
@@ -107,7 +141,7 @@ def _vod_payload(info, *, is_clip: bool) -> dict:
 
 @app.get("/api/vods/health")
 def health():
-    return {"ok": True, "vodsDir": str(VODS_DIR)}
+    return {"ok": True, "dataDir": str(DATA_DIR), "vodsDir": str(VODS_DIR)}
 
 
 @app.post("/api/vods/info")
@@ -193,7 +227,105 @@ def start_download(body: DownloadRequest):
             )
             job.push_event("job_done", {"completed": [], "error": message})
 
-    import threading
+    threading.Thread(target=run, daemon=True).start()
+    return {"job_id": job.job_id, "id": vod_id}
+
+
+@app.post("/api/vods/clip")
+def start_clip(body: ClipRequest):
+    vod_id = body.vod_id.strip().lower()
+    if not SAFE_ID.match(vod_id):
+        raise HTTPException(status_code=400, detail={"message": "Invalid VOD id"})
+
+    try:
+        file_range = parse_range(body.start, body.end)
+    except TimestampError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+
+    local_vod = _vod_path(vod_id)
+    local_media = _media_path(body.media_id.strip().lower()) if body.media_id.strip() else None
+    source = local_vod if local_vod.is_file() else (local_media if local_media and local_media.is_file() else None)
+    label = _clip_label(body.start, body.end, body.title)
+
+    if source is not None:
+        tmp = scratch_clip_path(f".clip-{uuid.uuid4().hex}.mp4")
+        try:
+            clip_local_file(source, file_range, tmp)
+            media = write_media_mp4(tmp, label)
+        except VodError as exc:
+            raise _http_error(exc) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+        return media
+
+    url = body.url.strip()
+    if not url:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "No local VOD to cut, and no source URL to download from"},
+        )
+
+    try:
+        source_info = parse_video_url(url)
+        info = fetch_video_info(source_info)
+    except VodError as exc:
+        raise _http_error(exc) from exc
+
+    offset = max(0.0, body.source_offset)
+    url_range = TimeRange(
+        start_seconds=file_range.start_seconds + offset,
+        end_seconds=file_range.end_seconds + offset,
+    )
+    if url_range.start_seconds >= url_range.end_seconds:
+        raise HTTPException(status_code=400, detail={"message": "Start time must be before end time"})
+
+    job = job_store.create(url, [label])
+
+    def run() -> None:
+        job.status = JobStatus.RUNNING
+        tmp = scratch_clip_path(f".clip-{job.job_id}.mp4")
+        try:
+            download_segment(
+                url,
+                source_info.platform,
+                url_range,
+                tmp,
+                job,
+                0,
+                is_clip=source_info.is_clip,
+                playlist_index=source_info.playlist_index,
+                is_live=info.is_live,
+            )
+            media = write_media_mp4(tmp, label)
+            job.segments[0].status = "done"
+            job.segments[0].percent = 100.0
+            job.segments[0].file_path = str(tmp)
+            job.segments[0].status_text = "Clip saved"
+            job.push_event("clip_done", media)
+            job.status = JobStatus.DONE
+            job.push_event("job_done", {"completed": [media["url"]], "total": 1})
+        except Exception as exc:
+            if isinstance(exc, YouTubeCookiesError):
+                message = str(exc)
+                cookies_required = True
+            elif isinstance(exc, VodError):
+                message = str(exc)
+                cookies_required = isinstance(exc, YouTubeCookiesError)
+            else:
+                message = str(exc) or "Clip failed"
+                cookies_required = False
+            job.segments[0].status = "error"
+            job.segments[0].error = message
+            job.segments[0].status_text = message
+            job.status = JobStatus.ERROR
+            job.error = message
+            job.push_event(
+                "segment_error",
+                {"index": 0, "message": message, "cookies_required": cookies_required},
+            )
+            job.push_event("job_done", {"completed": [], "error": message})
+        finally:
+            tmp.unlink(missing_ok=True)
 
     threading.Thread(target=run, daemon=True).start()
     return {"job_id": job.job_id, "id": vod_id}
@@ -245,16 +377,18 @@ def get_file(vod_id: str):
     path = _vod_path(vod_id)
     if not path.is_file():
         raise HTTPException(status_code=404, detail={"message": "File not found"})
-    return FileResponse(path, media_type="video/mp4", filename=f"{vod_id}.mp4")
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        headers={"Accept-Ranges": "bytes"},
+    )
 
 
 @app.delete("/api/vods/files/{vod_id}")
 def delete_file(vod_id: str):
-    path = _vod_path(vod_id)
-    if path.is_file():
-        path.unlink()
-    for leftover in VODS_DIR.glob(f"{vod_id}.*"):
-        leftover.unlink(missing_ok=True)
+    if not SAFE_ID.match(vod_id.strip().lower()):
+        raise HTTPException(status_code=400, detail={"message": "Invalid VOD id"})
+    delete_vod(vod_id.strip().lower())
     return {"ok": True, "deleted": True}
 
 
@@ -275,4 +409,8 @@ async def upload_youtube_cookies(file: UploadFile = File(...)):
 @app.get("/api/vods/youtube/cookies/status")
 async def youtube_cookies_status():
     cookies_file = get_youtube_cookies_file()
-    return {"configured": bool(cookies_file), "path": cookies_file}
+    return {
+        "configured": bool(cookies_file),
+        "path": cookies_file,
+        "source": youtube_cookies_source(cookies_file),
+    }

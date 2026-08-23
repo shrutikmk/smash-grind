@@ -1,0 +1,58 @@
+.gif-player {
+  margin: 0;
+  max-width: min(420px, 100%);
+  border: 1px solid var(--line);
+  background: #000;
+}
+
+.gif-player img,
+.gif-player__canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.gif-player__canvas {
+  cursor: pointer;
+}
+
+.gif-player__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  background: #0b0c0f;
+}
+
+.gif-player__bar button {
+  padding: 5px 10px;
+  border: 1px solid #2a2a2a;
+  background: #101318;
+  color: #fff;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.7rem;
+}
+
+.gif-player__bar button:hover {
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, #fff);
+  color: var(--c1, var(--accent));
+}
+
+.gif-player__count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+}
+
+.gif-player figcaption {
+  padding: 5px 8px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-top: 1px solid var(--line);
+}

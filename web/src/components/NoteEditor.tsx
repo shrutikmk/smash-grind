@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import Image from "@tiptap/extension-image";
+import { ResizableImage } from "../editor/resizableImage";
 import Placeholder from "@tiptap/extension-placeholder";
 import Link from "@tiptap/extension-link";
 import { TableKit } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { FrameMoveBlock } from "../editor/frameMoveBlock";
 import { VideoBlock } from "../editor/videoBlock";
 import { uploadMedia } from "../lib/media";
+import type { FrameMoveEmbed } from "../lib/framedata";
 import { isImageFile, isVideoFile, type ParsedVideo } from "../lib/videoEmbed";
 import { htmlFromLegacyNote } from "../lib/notes";
+import { parseClipCommand } from "../lib/vods";
+import FrameDataInsertDialog from "./FrameDataInsertDialog";
+import ReviewClipDialog from "./ReviewClipDialog";
 import VideoInsertDialog from "./VideoInsertDialog";
+import type { ReviewClip } from "../lib/reviewClips";
 import "./NoteEditor.css";
 
 type SlashGroup = "basic" | "list" | "block" | "media" | "table";
@@ -28,11 +34,21 @@ type SlashItem = {
 
 type SlashState = {
   query: string;
+  command: string;
+  args: string;
   from: number;
   to: number;
   top: number;
   left: number;
   flip: boolean;
+};
+
+export type NoteClipHandler = {
+  onClip: (
+    start: string,
+    end: string,
+    onProgress?: (text: string) => void,
+  ) => Promise<{ src: string }>;
 };
 
 type Props = {
@@ -41,6 +57,11 @@ type Props = {
   value: string;
   placeholder: string;
   onChange: (value: string) => void;
+  compact?: boolean;
+  clip?: NoteClipHandler;
+  fighterSlug?: string;
+  /** Store id whose VOD reviews can be pulled into this note. */
+  reviewClipsFrom?: string;
 };
 
 const GROUP_LABEL: Record<SlashGroup, string> = {
@@ -67,16 +88,35 @@ function filesFromDataTransfer(data: DataTransfer | null): File[] {
   return fromItems;
 }
 
-function slashAtCursor(ed: Editor): { query: string; from: number; to: number } | null {
+function safeDeleteRange(ed: Editor, range: { from: number; to: number } | null): void {
+  if (!range || ed.isDestroyed) return;
+  const size = ed.state.doc.content.size;
+  if (range.from < 0 || range.to > size || range.from > range.to) return;
+  try {
+    ed.chain().focus().deleteRange(range).run();
+  } catch {
+    /* stale range after a doc change */
+  }
+}
+
+function slashAtCursor(ed: Editor): { query: string; command: string; args: string; from: number; to: number } | null {
   const { $from } = ed.state.selection;
   if (!$from.parent.isTextblock) return null;
   const offset = $from.parentOffset;
   const text = $from.parent.textBetween(0, offset, undefined, "\0");
-  const match = /(^|[\s\u00a0])\/([a-zA-Z0-9]*)$/.exec(text);
+  const match = /(^|[\s\u00a0])\/([a-zA-Z0-9]*)(?:[ \u00a0]+([^\n]*))?$/.exec(text);
   if (!match) return null;
-  const query = match[2];
-  const slashOffset = offset - query.length - 1;
-  return { query, from: $from.start() + slashOffset, to: $from.start() + offset };
+  const command = match[2];
+  const args = (match[3] ?? "").trim();
+  const rest = match[0].slice(match[1].length);
+  const slashOffset = offset - rest.length;
+  return {
+    query: args ? `${command} ${args}` : command,
+    command,
+    args,
+    from: $from.start() + slashOffset,
+    to: $from.start() + offset,
+  };
 }
 
 function SlashIcon({ name }: { name: string }) {
@@ -179,6 +219,29 @@ function SlashIcon({ name }: { name: string }) {
           <path d="M11.2 7.4 15.2 5v8l-4-2.4z" stroke="currentColor" strokeWidth="1.3" />
         </svg>
       );
+    case "clip":
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.2" width="12" height="9.6" rx="1" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M3 7.4h12M7.2 4.2v9.6M10.8 4.2v9.6" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "framedata":
+      return (
+        <svg {...common}>
+          <rect x="3" y="3.5" width="12" height="11" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M3 7h12M7.4 3.5v11" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M8.8 9.2h4.4M8.8 11.6h3.2" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      );
+    case "from-vod":
+      return (
+        <svg {...common}>
+          <rect x="3" y="3.8" width="8.4" height="6.4" rx="0.8" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M4.2 5.6h6M4.2 7.6h4.2" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M12.2 8.2v6.2M9.8 11.6 12.2 14l2.4-2.4" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      );
     case "row":
       return (
         <svg {...common}>
@@ -202,10 +265,22 @@ function SlashIcon({ name }: { name: string }) {
   }
 }
 
-export default function NoteEditor({ docKey, label, value, placeholder, onChange }: Props) {
+export default function NoteEditor({
+  docKey,
+  label,
+  value,
+  placeholder,
+  onChange,
+  compact,
+  clip,
+  fighterSlug,
+  reviewClipsFrom,
+}: Props) {
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [videoOpen, setVideoOpen] = useState(false);
+  const [framesOpen, setFramesOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [inTable, setInTable] = useState(false);
   const [busy, setBusy] = useState("");
   const slashRef = useRef<SlashState | null>(null);
@@ -222,11 +297,9 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
 
   const clearSlashText = useCallback((ed: Editor) => {
     const range = slashRange.current;
-    if (range) {
-      ed.chain().focus().deleteRange(range).run();
-      slashRange.current = null;
-    }
+    slashRange.current = null;
     setSlash(null);
+    safeDeleteRange(ed, range);
   }, []);
 
   const insertFiles = useCallback(async (ed: Editor, files: File[]) => {
@@ -247,13 +320,30 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
     setBusy("");
   }, []);
 
-  const editor = useEditor({
-    immediatelyRender: false,
-    extensions: [
+  const runClip = useCallback(
+    async (ed: Editor, start: string, end: string) => {
+      if (!clip) return;
+      setBusy(`Clipping ${start}–${end}…`);
+      try {
+        const media = await clip.onClip(start, end, (text) => setBusy(text));
+        if (!ed.isDestroyed) {
+          ed.chain().focus().setVideoBlock({ src: media.src, kind: "file" }).run();
+        }
+        setBusy("");
+      } catch (err) {
+        setBusy(err instanceof Error ? err.message : "Clip failed");
+      }
+    },
+    [clip],
+  );
+
+  const extensions = useMemo(
+    () => [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
+        link: false,
       }),
-      Image.configure({
+      ResizableImage.configure({
         inline: false,
         allowBase64: false,
       }),
@@ -269,7 +359,14 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
       TaskList,
       TaskItem.configure({ nested: true }),
       VideoBlock,
+      FrameMoveBlock,
     ],
+    [placeholder],
+  );
+
+  const editor = useEditor({
+    immediatelyRender: false,
+    extensions,
     content: initialHtml || "",
     editorProps: {
       attributes: {
@@ -279,13 +376,24 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
       },
     },
     onUpdate: ({ editor: next }) => {
-      onChangeRef.current(next.getHTML());
+      const html = next.getHTML();
+      queueMicrotask(() => onChangeRef.current(html));
     },
   });
 
   const openVideo = useCallback(() => {
     if (editor) clearSlashText(editor);
     setVideoOpen(true);
+  }, [editor, clearSlashText]);
+
+  const openFrames = useCallback(() => {
+    if (editor) clearSlashText(editor);
+    setFramesOpen(true);
+  }, [editor, clearSlashText]);
+
+  const openReviewClips = useCallback(() => {
+    if (editor) clearSlashText(editor);
+    setReviewOpen(true);
   }, [editor, clearSlashText]);
 
   const pickImage = useCallback(() => {
@@ -412,11 +520,57 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
         id: "video",
         label: "Video",
         hint: "Link or upload",
-        aliases: ["video", "vod", "youtube", "twitch", "clip"],
+        aliases: ["video", "vod", "youtube", "twitch"],
         group: "media",
         icon: "video",
         run: openVideo,
       },
+      {
+        id: "framedata",
+        label: "Frame data",
+        hint: "Character → move",
+        aliases: ["framedata", "frames", "frame", "ufd", "move", "hitbox"],
+        group: "media",
+        icon: "framedata",
+        run: openFrames,
+      },
+      ...(reviewClipsFrom
+        ? [
+            {
+              id: "from-vod",
+              label: "From review",
+              hint: "VOD clip",
+              aliases: ["from-vod", "fromvod", "review", "reviews", "vodclip", "clips"],
+              group: "media" as const,
+              icon: "from-vod",
+              run: openReviewClips,
+            },
+          ]
+        : []),
+      ...(clip
+        ? [
+            {
+              id: "clip",
+              label: "Clip",
+              hint: (() => {
+                const parsed = parseClipCommand(slash?.args ?? slash?.query ?? "");
+                return parsed ? `${parsed.start}–${parsed.end}` : "1:23 1:45";
+              })(),
+              aliases: ["clip"],
+              group: "media" as const,
+              icon: "clip",
+              run: () => {
+                const parsed = parseClipCommand(slashRef.current?.args ?? slashRef.current?.query ?? "");
+                if (!parsed) {
+                  setBusy("Type /clip 1:23 1:45");
+                  return;
+                }
+                clearSlashText(editor);
+                void runClip(editor, parsed.start, parsed.end);
+              },
+            },
+          ]
+        : []),
       {
         id: "row-after",
         label: "Add row below",
@@ -468,16 +622,29 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
         run: () => run(() => editor.chain().focus().deleteTable().run()),
       },
     ];
-  }, [editor, openVideo, pickImage, clearSlashText]);
+  }, [
+    editor,
+    openVideo,
+    openFrames,
+    openReviewClips,
+    pickImage,
+    clearSlashText,
+    clip,
+    reviewClipsFrom,
+    slash?.args,
+    slash?.query,
+    runClip,
+  ]);
 
   const filtered = useMemo(() => {
     const available = items.filter((item) => !item.when || item.when());
     if (!slash) return available;
-    const q = slash.query.toLowerCase();
-    if (!q) return available;
+    const commandWord = (slash.command || slash.query.split(/\s+/)[0] || "").toLowerCase();
+    if (!commandWord) return available;
     return available.filter(
       (item) =>
-        item.label.toLowerCase().includes(q) || item.aliases.some((alias) => alias.startsWith(q) || alias.includes(q)),
+        item.label.toLowerCase().includes(commandWord) ||
+        item.aliases.some((alias) => alias.startsWith(commandWord) || alias.includes(commandWord)),
     );
   }, [items, slash, inTable]);
 
@@ -507,17 +674,24 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
         return;
       }
       slashRange.current = { from: found.from, to: found.to };
-      const coords = ed.view.coordsAtPos(found.from);
-      const menuH = 320;
-      const flip = coords.bottom + menuH > window.innerHeight - 12;
-      setSlash({
-        query: found.query,
-        from: found.from,
-        to: found.to,
-        top: flip ? coords.top - 8 : coords.bottom + 8,
-        left: Math.min(Math.max(12, coords.left), window.innerWidth - 300),
-        flip,
-      });
+      try {
+        const coords = ed.view.coordsAtPos(found.from);
+        const menuH = 320;
+        const flip = coords.bottom + menuH > window.innerHeight - 12;
+        setSlash({
+          query: found.query,
+          command: found.command,
+          args: found.args,
+          from: found.from,
+          to: found.to,
+          top: flip ? coords.top - 8 : coords.bottom + 8,
+          left: Math.min(Math.max(12, coords.left), window.innerWidth - 300),
+          flip,
+        });
+      } catch {
+        setSlash(null);
+        slashRange.current = null;
+      }
     }
 
     const onPaste = (event: ClipboardEvent) => {
@@ -586,6 +760,18 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
     setVideoOpen(false);
   }
 
+  function insertFrameMove(embed: FrameMoveEmbed) {
+    if (!editor) return;
+    editor.chain().focus().setFrameMoveBlock(embed).run();
+    setFramesOpen(false);
+  }
+
+  function insertReviewClip(clip: ReviewClip) {
+    if (!editor) return;
+    editor.chain().focus().setVideoBlock({ src: clip.src, kind: clip.kind, width: clip.width }).run();
+    setReviewOpen(false);
+  }
+
   function tableAction(fn: () => void) {
     return (event: MouseEvent) => {
       event.preventDefault();
@@ -596,7 +782,7 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
   let optionOffset = 0;
 
   return (
-    <div className="notepad">
+    <div className={`notepad${compact ? " notepad--compact" : ""}`}>
       <span className="visually-hidden">{label}</span>
       {inTable && editor ? (
         <div className="table-bar" role="toolbar" aria-label="Table">
@@ -681,9 +867,35 @@ export default function NoteEditor({ docKey, label, value, placeholder, onChange
       />
 
       <VideoInsertDialog open={videoOpen} onClose={() => setVideoOpen(false)} onInsert={insertVideo} />
+      <FrameDataInsertDialog
+        open={framesOpen}
+        preferredSlug={fighterSlug}
+        onClose={() => setFramesOpen(false)}
+        onInsert={insertFrameMove}
+      />
+      {reviewClipsFrom ? (
+        <ReviewClipDialog
+          open={reviewOpen}
+          storeId={reviewClipsFrom}
+          onClose={() => setReviewOpen(false)}
+          onInsert={insertReviewClip}
+        />
+      ) : null}
 
       <p className="notepad__hint">
-        Type <kbd>/</kbd> for commands
+        Type <kbd>/</kbd> for commands · <kbd>/framedata</kbd>
+        {reviewClipsFrom ? (
+          <>
+            {" "}
+            · <kbd>/from-vod</kbd>
+          </>
+        ) : null}
+        {clip ? (
+          <>
+            {" "}
+            · <kbd>/clip</kbd> 1:23 1:45
+          </>
+        ) : null}
         {busy ? <span className="notepad__busy">{busy}</span> : null}
       </p>
     </div>

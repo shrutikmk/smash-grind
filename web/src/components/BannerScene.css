@@ -1,0 +1,19 @@
+.banner-scene {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin: 0 auto;
+  pointer-events: none;
+}
+
+.banner-scene canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner-scene canvas {
+    animation: none;
+  }
+}

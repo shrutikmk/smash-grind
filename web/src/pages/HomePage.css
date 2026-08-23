@@ -1,6 +1,21 @@
 .home {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   min-height: 100vh;
   background: #000;
+}
+
+.home__content {
+  min-width: 0;
+}
+
+.home > .tourney-rail,
+.home > .mode-rail {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  min-height: 100vh;
 }
 
 .home__bar {
@@ -8,36 +23,32 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 12px 8px;
+  padding: 10px 12px;
 }
 
-.home__back {
-  display: inline-block;
-  margin-bottom: 6px;
-  color: #d0d4d8;
-  font-size: 0.78rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.home__back:hover {
-  color: #fff;
-}
-
-.home__brand h1 {
+.home__brand {
   margin: 0;
   font-family: var(--font);
-  font-size: 1.15rem;
+  font-size: 1rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 
-.home__brand p {
-  margin: 0;
+.home__brand a {
+  color: var(--ink);
+}
+
+.home__brand a:hover {
+  color: #fff;
+}
+
+.home__brand span {
   color: var(--muted);
-  font-size: 0.72rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+.home__brand a:hover span {
+  color: inherit;
 }
 
 .home__search input {
@@ -84,14 +95,6 @@
   letter-spacing: 0.04em;
 }
 
-.home__section-head span {
-  margin-left: auto;
-  color: #6a6f76;
-  font-family: var(--font);
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
-}
-
 .home__section--random {
   padding-top: 2px;
 }
@@ -100,19 +103,6 @@
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 8px 6px;
-}
-
-.home__credit {
-  margin: 0;
-  padding: 0 12px 20px;
-  color: #6a6f76;
-  font-size: 0.72rem;
-}
-
-.home__credit a {
-  color: #9aa3ad;
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .home__empty {
@@ -140,6 +130,17 @@
 }
 
 @media (max-width: 720px) {
+  .home {
+    grid-template-columns: 1fr;
+  }
+
+  .home > .tourney-rail,
+  .home > .mode-rail {
+    position: static;
+    height: auto;
+    min-height: 0;
+  }
+
   .home__section-head p {
     display: none;
   }

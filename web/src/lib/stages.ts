@@ -1,4 +1,5 @@
 import { LEGAL_STAGE_IDS } from "../data/stages";
+import { scheduleStoreFlush } from "./diskStore";
 
 const PREFIX = "smash-grind.stages";
 
@@ -36,9 +37,10 @@ export function setStageOrder(slug: string, order: string[]): void {
   const next = sanitizeOrder(order);
   if (next.every((id, index) => id === LEGAL_STAGE_IDS[index])) {
     localStorage.removeItem(orderKey(slug));
-    return;
+  } else {
+    localStorage.setItem(orderKey(slug), JSON.stringify(next));
   }
-  localStorage.setItem(orderKey(slug), JSON.stringify(next));
+  scheduleStoreFlush(slug);
 }
 
 export function moveStage(order: string[], fromId: string, toId: string): string[] {

@@ -1,0 +1,113 @@
+.framedata-dialog__panel {
+  width: min(520px, 100%);
+  max-height: min(80vh, 720px);
+  display: flex;
+  flex-direction: column;
+}
+
+.framedata-dialog__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 10px;
+}
+
+.framedata-dialog__back {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.framedata-dialog__back:hover {
+  color: #fff;
+}
+
+.framedata-dialog__forms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.framedata-dialog__forms button {
+  padding: 4px 8px;
+  border: 1px solid #2a2a2a;
+  background: transparent;
+  color: #c8cdd2;
+  font-size: 0.75rem;
+}
+
+.framedata-dialog__forms button.is-active,
+.framedata-dialog__forms button:hover {
+  border-color: var(--c1, var(--accent));
+  color: #fff;
+}
+
+.framedata-dialog__list {
+  flex: 1 1 auto;
+  min-height: 220px;
+  max-height: 42vh;
+  overflow: auto;
+  margin: 0 0 12px;
+  border: 1px solid #222;
+  background: #0c0c0c;
+}
+
+.framedata-dialog__list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid #1a1c1e;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.framedata-dialog__list button:last-child {
+  border-bottom: 0;
+}
+
+.framedata-dialog__list button.is-active,
+.framedata-dialog__list button:hover {
+  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, #101214);
+}
+
+.framedata-dialog__list img {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  background: #08090b;
+}
+
+.framedata-dialog__list span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.framedata-dialog__list strong {
+  font-weight: 650;
+}
+
+.framedata-dialog__list em {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 0.78rem;
+}
+
+.framedata-dialog__empty {
+  margin: 0;
+  padding: 28px 14px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.45;
+}

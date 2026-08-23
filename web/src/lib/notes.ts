@@ -1,3 +1,5 @@
+import { scheduleStoreFlush } from "./diskStore";
+
 const PREFIX = "smash-grind.notes";
 
 export type NoteSection = "general" | "combos";
@@ -8,6 +10,10 @@ function sectionKey(slug: string, section: NoteSection): string {
 
 function matchupKey(slug: string, opponent: string): string {
   return `${PREFIX}.${slug}.vs.${opponent}`;
+}
+
+function vodNoteKey(slug: string, vodId: string): string {
+  return `${PREFIX}.${slug}.vod.${vodId}`;
 }
 
 function escapeHtml(text: string): string {
@@ -39,7 +45,7 @@ export function noteIsEmpty(value: string): boolean {
     return value.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim() === "";
   }
   const doc = new DOMParser().parseFromString(value, "text/html");
-  if (doc.querySelector("img, video, iframe, table, [data-video-block]")) return false;
+  if (doc.querySelector("img, video, iframe, table, [data-video-block], [data-framedata-block]")) return false;
   return (doc.body.textContent ?? "").trim() === "";
 }
 
@@ -51,9 +57,10 @@ export function setSectionNote(slug: string, section: NoteSection, value: string
   const key = sectionKey(slug, section);
   if (noteIsEmpty(value)) {
     localStorage.removeItem(key);
-    return;
+  } else {
+    localStorage.setItem(key, value);
   }
-  localStorage.setItem(key, value);
+  scheduleStoreFlush(slug);
 }
 
 function joinNoteHtml(first: string, second: string, heading: string): string {
@@ -70,6 +77,7 @@ export function migrateCharacterNote(slug: string): string {
   const merged = noteIsEmpty(general) ? (looksLikeHtml(combos) ? combos : htmlFromLegacyNote(combos)) : joinNoteHtml(general, combos, "Combos");
   setSectionNote(slug, "general", merged);
   localStorage.removeItem(sectionKey(slug, "combos"));
+  scheduleStoreFlush(slug);
   return merged;
 }
 
@@ -85,9 +93,10 @@ export function setMatchupNote(slug: string, opponent: string, value: string): v
   const key = matchupKey(slug, opponent);
   if (noteIsEmpty(value)) {
     localStorage.removeItem(key);
-    return;
+  } else {
+    localStorage.setItem(key, value);
   }
-  localStorage.setItem(key, value);
+  scheduleStoreFlush(slug);
 }
 
 export function fighterHasNotes(slug: string): boolean {
@@ -103,6 +112,39 @@ export function fighterHasNotes(slug: string): boolean {
 
 export function matchupHasNotes(slug: string, opponent: string): boolean {
   return !noteIsEmpty(getMatchupNote(slug, opponent));
+}
+
+export function getVodNote(slug: string, vodId: string): string {
+  return localStorage.getItem(vodNoteKey(slug, vodId)) ?? "";
+}
+
+/** Every non-empty VOD review note for this fighter / matchup store. */
+export function listVodNotes(slug: string): { vodId: string; html: string }[] {
+  const prefix = `${PREFIX}.${slug}.vod.`;
+  const found: { vodId: string; html: string }[] = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(prefix)) continue;
+    const html = localStorage.getItem(key) ?? "";
+    if (noteIsEmpty(html)) continue;
+    found.push({ vodId: key.slice(prefix.length), html });
+  }
+  return found;
+}
+
+export function setVodNote(slug: string, vodId: string, value: string): void {
+  const key = vodNoteKey(slug, vodId);
+  if (noteIsEmpty(value)) {
+    localStorage.removeItem(key);
+  } else {
+    localStorage.setItem(key, value);
+  }
+  scheduleStoreFlush(slug);
+}
+
+export function clearVodNote(slug: string, vodId: string): void {
+  localStorage.removeItem(vodNoteKey(slug, vodId));
+  scheduleStoreFlush(slug);
 }
 
 export function notedMatchupSlugs(slug: string): Set<string> {

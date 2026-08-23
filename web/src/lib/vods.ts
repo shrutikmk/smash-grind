@@ -1,3 +1,9 @@
+import { getFighter } from "../data/fighters";
+import { parseStoreId, type MainSlug } from "../data/mains";
+import { scheduleStoreFlush } from "./diskStore";
+
+const VODS_CHANGED = "smash-grind.vods-changed";
+
 export type VodOrigin = "upload" | "link";
 
 export type VodDownloadStatus = "idle" | "downloading" | "ready" | "error";
@@ -27,6 +33,10 @@ export type Vod = {
   downloadText: string;
   downloadError?: string;
   cookiesRequired?: boolean;
+  /** Last playback position in the local file, in seconds. */
+  resumeSeconds?: number;
+  /** Main video file was deleted; the card, notes, and clips stay. */
+  fileRemoved?: boolean;
 };
 
 const PREFIX = "smash-grind.vods";
@@ -54,6 +64,11 @@ function isVod(value: unknown): value is Vod {
   );
 }
 
+function normalizeResume(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 2) return undefined;
+  return Math.round(value * 10) / 10;
+}
+
 function normalize(raw: Vod): Vod {
   return {
     ...raw,
@@ -64,6 +79,8 @@ function normalize(raw: Vod): Vod {
         : (raw.downloadStatus ?? (raw.origin === "upload" || raw.done ? "ready" : "idle")),
     downloadPercent: raw.downloadPercent ?? 0,
     downloadText: raw.downloadText ?? "",
+    resumeSeconds: normalizeResume(raw.resumeSeconds),
+    fileRemoved: Boolean(raw.fileRemoved),
   };
 }
 
@@ -79,12 +96,54 @@ export function listVods(slug: string): Vod[] {
   }
 }
 
+export function fighterHasPendingVods(slug: string): boolean {
+  return listVods(slug).some((vod) => !vod.done);
+}
+
+export type QueuedVod = {
+  vod: Vod;
+  main: MainSlug;
+  fighterSlug: string;
+};
+
+export function listPendingVods(): QueuedVod[] {
+  const prefix = `${PREFIX}.`;
+  const queued: QueuedVod[] = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(prefix)) continue;
+    const id = key.slice(prefix.length);
+    const parsed = parseStoreId(id);
+    if (!parsed || !getFighter(parsed.fighterSlug)) continue;
+    for (const vod of listVods(id)) {
+      if (!vod.done) queued.push({ vod, ...parsed });
+    }
+  }
+  queued.sort((a, b) => b.vod.createdAt - a.vod.createdAt);
+  return queued;
+}
+
+export function subscribeVodsChanged(onChange: () => void): () => void {
+  window.addEventListener(VODS_CHANGED, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(VODS_CHANGED, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+function emitVodsChanged(): void {
+  window.dispatchEvent(new Event(VODS_CHANGED));
+}
+
 function saveList(slug: string, vods: Vod[]): void {
   if (vods.length === 0) {
     localStorage.removeItem(listKey(slug));
-    return;
+  } else {
+    localStorage.setItem(listKey(slug), JSON.stringify(vods));
   }
-  localStorage.setItem(listKey(slug), JSON.stringify(vods));
+  scheduleStoreFlush(slug);
+  emitVodsChanged();
 }
 
 export function newVodId(): string {
@@ -107,6 +166,33 @@ export function removeVod(slug: string, id: string): Vod[] {
   const next = listVods(slug).filter((item) => item.id !== id);
   saveList(slug, next);
   return next;
+}
+
+export function getVodResume(slug: string, id: string): number | undefined {
+  return listVods(slug).find((item) => item.id === id)?.resumeSeconds;
+}
+
+/** Persist watch position without a React state update (avoids re-render / re-download loops). */
+export function setVodResume(slug: string, id: string, seconds: number | undefined): void {
+  const current = listVods(slug);
+  const index = current.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  const nextVal = normalizeResume(seconds);
+  if (current[index].resumeSeconds === nextVal) return;
+  saveList(
+    slug,
+    current.map((item) => (item.id === id ? { ...item, resumeSeconds: nextVal } : item)),
+  );
+}
+
+/** File-relative seek target, or undefined to start at the beginning / first stamp. */
+export function resumeSeekSeconds(saved: number | undefined, duration?: number): number | undefined {
+  const seconds = normalizeResume(saved);
+  if (seconds === undefined) return undefined;
+  if (typeof duration === "number" && Number.isFinite(duration) && seconds >= duration - 1) {
+    return undefined;
+  }
+  return seconds;
 }
 
 export function parseTimestamp(value: string): number | null {
@@ -149,4 +235,19 @@ export function firstStartSeconds(timestamps: VodTimestamp[]): number {
 
 export function emptyTimestamp(): VodTimestamp {
   return { start: "", end: "", label: "" };
+}
+
+/** Parse `/clip` args: `1:23 1:45`, `1:23-1:45`, or seconds. */
+export function parseClipCommand(raw: string): { start: string; end: string } | null {
+  const text = raw.trim().replace(/^clip\s+/i, "");
+  if (!text) return null;
+  const dashed = text.split(/\s*[-–—]\s*/);
+  const parts = dashed.length === 2 ? dashed : text.split(/\s+/);
+  if (parts.length !== 2) return null;
+  const start = parts[0]?.trim() ?? "";
+  const end = parts[1]?.trim() ?? "";
+  const startSec = parseTimestamp(start);
+  const endSec = parseTimestamp(end);
+  if (startSec === null || endSec === null || startSec >= endSec) return null;
+  return { start, end };
 }

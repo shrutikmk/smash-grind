@@ -16,6 +16,7 @@ from .query import (
     list_characters,
     match_characters,
     moves_for_character,
+    page_slugs_for,
     search_moves,
 )
 
@@ -63,9 +64,11 @@ def characters():
 def character(fighter_slug: str):
     conn = _conn()
     try:
+        slugs = page_slugs_for(fighter_slug)
+        marks = ",".join("?" * len(slugs))
         pages = conn.execute(
-            "SELECT * FROM characters WHERE fighter_slug = ? OR ufd_slug = ? ORDER BY form, name",
-            (fighter_slug, fighter_slug.replace("-", "_")),
+            f"SELECT * FROM characters WHERE fighter_slug IN ({marks}) OR ufd_slug IN ({marks}) ORDER BY form, name",
+            (*slugs, *(item.replace("-", "_") for item in slugs)),
         ).fetchall()
         if not pages:
             raise HTTPException(404, f"no framedata for {fighter_slug}")

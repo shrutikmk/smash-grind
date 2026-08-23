@@ -18,15 +18,9 @@ Paste a VOD (or a start.gg set URL). The app pulls the set metadata, lets you ma
 
 ---
 
-## 2. B0XX input lab (WebHID)
+## 2. B0XX firmware studio (shipped on `/b0xx`)
 
-**Why you:** `boxx-macro` is firmware. You have no visual loop for “did the stick actually do the thing I flashed.”
-
-A local page that talks to the B0XX over **WebHID**, draws the box in real time, records a 10-second take, and overlays it on a Melee/Ultimate stick plot. Optional: compare a take against a target sequence (your LS/MS/MX cycles) and score tightness.
-
-**You learn:** HID, real-time canvas, input timing — none of your current apps do this.
-
-**Vibe-code shape:** one HTML/canvas page + a tiny recorder. Weekend project that stays fun because you can plug the box in and *see* it.
+Edit plugin-hold profiles on a B0XX visual, build a UF2 through sibling `boxx-macro` / HayBox, flash via Start+C-Down, verify on the GameCube adapter.
 
 ---
 

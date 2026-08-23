@@ -55,6 +55,22 @@ const MULTI: Record<string, BooyahChoice[]> = {
     { key: "pyra", label: "Pyra" },
     { key: "mythra", label: "Mythra" },
   ],
+  samus: [
+    { key: "samus", label: "Samus" },
+    { key: "dark_samus", label: "Dark Samus" },
+  ],
+  pit: [
+    { key: "pit", label: "Pit" },
+    { key: "dark_pit", label: "Dark Pit" },
+  ],
+  peach: [
+    { key: "peach", label: "Peach" },
+    { key: "daisy", label: "Daisy" },
+  ],
+  belmonts: [
+    { key: "simon", label: "Simon" },
+    { key: "richter", label: "Richter" },
+  ],
 };
 
 export function booyahChoicesFor(fighterSlug: string): BooyahChoice[] {

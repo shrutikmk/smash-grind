@@ -3,6 +3,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  height: 100%;
   background: transparent;
   color: #fff;
   border: 0;
@@ -19,6 +20,47 @@
 .char-card--selected .char-card__art {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.char-card--pending .char-card__art {
+  background: #120e06;
+}
+
+.char-card--pending .char-card__art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(240, 193, 74, 0.08) 0%, transparent 38%),
+    linear-gradient(180deg, transparent 48%, rgba(240, 193, 74, 0.2) 100%);
+  box-shadow: inset 0 -22px 28px -10px rgba(240, 193, 74, 0.28);
+}
+
+.char-card--pending .char-card__name {
+  position: relative;
+  padding-left: 15px;
+  border-color: color-mix(in srgb, var(--accent) 38%, #2a2a2e);
+  border-top-width: 2px;
+  border-top-color: color-mix(in srgb, var(--accent) 82%, #fff);
+  background:
+    linear-gradient(180deg, #2c230c 0%, #141008 100%);
+  color: #f6e7b0;
+  box-shadow: inset 0 1px 0 rgba(240, 193, 74, 0.16);
+}
+
+.char-card--pending .char-card__name::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 3.5px 0 3.5px 6px;
+  border-color: transparent transparent transparent var(--accent);
+  transform: translateY(-50%);
+  filter: drop-shadow(0 0 5px rgba(240, 193, 74, 0.55));
 }
 
 .char-card__art {
@@ -65,8 +107,10 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-height: 2.1em;
-  padding: 4px 3px;
+  flex: none;
+  height: 2.7em;
+  padding: 0 3px;
+  overflow: hidden;
   background: #111114;
   border: 1px solid #2a2a2e;
   font-family: var(--font);
@@ -78,11 +122,32 @@
 }
 
 .char-card--compact .char-card__name {
-  min-height: 1.8em;
-  padding: 3px 2px;
+  height: 2.5em;
+  padding: 0 2px;
   font-size: clamp(0.36rem, 0.58vw, 0.52rem);
+}
+
+.char-card--compact.char-card--pending .char-card__name {
+  padding-left: 13px;
+}
+
+.char-card--compact.char-card--pending .char-card__name::before {
+  left: 4px;
+  border-width: 3px 0 3px 5px;
 }
 
 .char-card--compact .char-card__mono {
   font-size: clamp(0.7rem, 1.6vw, 1.1rem);
+}
+
+.char-card .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }

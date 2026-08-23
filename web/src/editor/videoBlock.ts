@@ -1,12 +1,17 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 import { ReactNodeViewRenderer } from "@tiptap/react";
+import { BLOCK_WIDTH_MAX, clampBlockWidth } from "./blockWidth";
 import VideoBlockView from "./VideoBlockView";
 import type { VideoKind } from "../lib/videoEmbed";
 
 export type VideoBlockAttrs = {
   src: string;
   kind: VideoKind;
+  width?: number;
 };
+
+export const VIDEO_WIDTH_MAX = BLOCK_WIDTH_MAX;
+export const clampVideoWidth = clampBlockWidth;
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -27,6 +32,7 @@ export const VideoBlock = Node.create({
     return {
       src: { default: null },
       kind: { default: "file" },
+      width: { default: VIDEO_WIDTH_MAX },
     };
   },
 
@@ -39,20 +45,22 @@ export const VideoBlock = Node.create({
           const src = el.getAttribute("data-src");
           const kind = el.getAttribute("data-kind") as VideoKind | null;
           if (!src || !kind) return false;
-          return { src, kind };
+          return { src, kind, width: clampVideoWidth(el.getAttribute("data-width")) };
         },
       },
     ];
   },
 
   renderHTML({ HTMLAttributes }) {
-    const { src, kind, ...rest } = HTMLAttributes as VideoBlockAttrs & Record<string, unknown>;
+    const { src, kind, width, ...rest } = HTMLAttributes as VideoBlockAttrs & Record<string, unknown>;
+    const clamped = clampVideoWidth(width);
     return [
       "div",
       mergeAttributes(rest, {
         "data-video-block": "",
         "data-src": src,
         "data-kind": kind,
+        "data-width": String(clamped),
         class: "note-video",
       }),
     ];

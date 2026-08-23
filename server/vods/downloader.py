@@ -16,8 +16,11 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import yt_dlp
+from yt_dlp.downloader.http import HttpFD
 from yt_dlp.utils import download_range_func
+from yt_dlp.utils.networking import HTTPHeaderDict
 
+from ..localstore import COOKIES_DIR, PROJECT_ROOT, SCRATCH_DOWNLOADS_DIR, YTDLP_CACHE_DIR
 from .jobs import Job, JobStatus, job_store
 from .timestamps import TimeRange, format_timestamp
 
@@ -59,9 +62,8 @@ YOUTUBE_COOKIES_FILENAME = "www.youtube.com_cookies.txt"
 
 YOUTUBE_COOKIE_TEST_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
-# Overridden by the Smash Grind VOD service to data/vods/.
-DOWNLOADS_DIR = Path.home() / "Downloads"
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+# Never default to ~/Downloads — keep temps inside the repo.
+DOWNLOADS_DIR = SCRATCH_DOWNLOADS_DIR
 INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 # Prefer h264 mp4 (fast stream-copy clipping, plays everywhere), fall back to
@@ -71,6 +73,17 @@ YOUTUBE_FORMAT = (
     "bv*[ext=mp4]+ba[ext=m4a]/"
     "b[ext=mp4]/bv*+ba/b"
 )
+
+# ffmpeg cannot open SABR / android_vr googlevideo URLs (unbounded GET → 403).
+# Muxed TV itag 18 is the last-resort ranged fallback.
+YOUTUBE_FFMPEG_FORMAT = (
+    "b[ext=mp4][protocol^=http]/18/"
+    "b[ext=mp4]/bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/best"
+)
+
+_SIDX_PROBE_BYTES = 64 * 1024
+_HTTP_RANGE_CHUNK_BYTES = 10 * 1024 * 1024
+_SIDX_PAD_SECONDS = 2.0
 
 # Live streams are HLS muxed only (itag 91–96); separate DASH A/V is unavailable.
 YOUTUBE_LIVE_FORMAT = "96/95/94/93/92/91/best[protocol^=m3u8]/best"
@@ -329,14 +342,21 @@ def parse_video_url(url: str) -> VideoSource:
     raise VodError(INVALID_URL_MESSAGE)
 
 
-def _cookie_search_dirs() -> list[Path]:
-    dirs = [PROJECT_ROOT]
+def _video_scraper_root() -> Path | None:
     sibling = PROJECT_ROOT.parent / "video-scraper"
-    if sibling.is_dir():
-        dirs.append(sibling)
+    return sibling if sibling.is_dir() else None
+
+
+def _cookie_search_dirs() -> list[Path]:
+    dirs = [COOKIES_DIR, PROJECT_ROOT]
+    scraper = _video_scraper_root()
+    if scraper is not None:
+        dirs.append(scraper)
     extra = os.environ.get("SMASH_GRIND_COOKIES_DIR")
     if extra:
-        dirs.append(Path(extra))
+        extra_path = Path(extra)
+        if extra_path not in dirs:
+            dirs.append(extra_path)
     return dirs
 
 
@@ -353,14 +373,36 @@ def _resolve_cookies_file(env_var: str, default_filenames: tuple[str, ...]) -> s
 
 
 def get_youtube_cookies_path() -> Path:
-    return PROJECT_ROOT / YOUTUBE_COOKIES_FILENAME
+    COOKIES_DIR.mkdir(parents=True, exist_ok=True)
+    return COOKIES_DIR / YOUTUBE_COOKIES_FILENAME
 
 
 def get_youtube_cookies_file() -> str | None:
-    return _resolve_cookies_file(
-        "YOUTUBE_COOKIES_FILE",
-        (YOUTUBE_COOKIES_FILENAME,),
-    )
+    """Newest YouTube cookies.txt: Smash Grind library, then video-scraper."""
+    explicit = os.environ.get("YOUTUBE_COOKIES_FILE")
+    if explicit:
+        path = Path(explicit)
+        return str(path) if path.is_file() else None
+    found: list[Path] = []
+    for directory in _cookie_search_dirs():
+        candidate = directory / YOUTUBE_COOKIES_FILENAME
+        if candidate.is_file():
+            found.append(candidate)
+    if not found:
+        return None
+    return str(max(found, key=lambda path: path.stat().st_mtime))
+
+
+def youtube_cookies_source(path: str | None) -> str | None:
+    if not path:
+        return None
+    resolved = Path(path).resolve()
+    scraper = _video_scraper_root()
+    if scraper is not None and resolved.parent == scraper.resolve():
+        return "video-scraper"
+    if resolved.parent == COOKIES_DIR.resolve():
+        return "smash-grind"
+    return "custom"
 
 
 def set_youtube_cookies_file(path: str) -> None:
@@ -445,6 +487,15 @@ def save_youtube_cookies(content: bytes) -> tuple[Path, str]:
         dest.unlink(missing_ok=True)
         raise YouTubeCookiesError(message)
 
+    scraper = _video_scraper_root()
+    if scraper is not None:
+        shared = scraper / YOUTUBE_COOKIES_FILENAME
+        if shared.resolve() != dest.resolve():
+            try:
+                shared.write_text(text, encoding="utf-8")
+            except OSError:
+                pass
+
     set_youtube_cookies_file(str(dest))
     return dest, message
 
@@ -453,7 +504,7 @@ def _is_youtube_cookies_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     # Proxy / network failures often include HTTP 403 and must not be treated
     # as a missing cookies.txt problem.
-    if "proxy" in msg or "tunnel connection failed" in msg:
+    if "ffmpeg" in msg and ("403" in msg or "forbidden" in msg):
         return False
     patterns = (
         "login",
@@ -501,12 +552,27 @@ def _base_ydl_opts(
         "fragment_retries": 5,
         "extractor_retries": 2,
         "concurrent_fragment_downloads": 8,
+        "cachedir": str(YTDLP_CACHE_DIR),
     }
+    YTDLP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     if platform == "youtube":
         opts["format"] = YOUTUBE_LIVE_FORMAT if is_live else YOUTUBE_FORMAT
         opts["merge_output_format"] = "mp4"
         opts["noplaylist"] = True
+        # web_embedded exposes 1080p60 with an n-sig (byte-rangeable after
+        # available_at). android_vr has the same itags but throttles ~30MB.
+        # tv/tv_simply keep muxed itag 18 for ffmpeg fallback.
+        # See https://github.com/yt-dlp/yt-dlp/issues/12482
+        opts["extractor_args"] = {
+            "youtube": {
+                "player_client": (
+                    ["android", "tv"]
+                    if is_live
+                    else ["web_embedded", "android_vr", "tv", "tv_simply"]
+                ),
+            }
+        }
         if is_live:
             # MPEG-TS is more resilient for live HLS; remux to mp4 at the end.
             opts["hls_use_mpegts"] = True
@@ -544,10 +610,17 @@ def _info_is_live(info: dict) -> bool:
 
 
 def _info_is_post_live(info: dict) -> bool:
-    """Ended livestream still on DASH (often hang=1 URLs that freeze ffmpeg seeks)."""
-    if info.get("live_status") == "post_live":
+    """Ended livestream still on DASH hang=1 (ffmpeg -ss freezes).
+
+    `was_live` alone is not enough: after YouTube processes the VOD it keeps
+    that flag but serves normal HTTPS formats with no fragment lists. Those
+    must use the regular ranged-download path, not DASH slicing.
+    """
+    if _info_is_live(info):
+        return False
+    if info.get("live_status") == "post_live" and _info_has_dash_fragments(info):
         return True
-    return bool(info.get("was_live")) and not _info_is_live(info)
+    return bool(info.get("was_live")) and _info_has_dash_fragments(info)
 
 
 def _info_live_status(info: dict) -> str | None:
@@ -570,8 +643,181 @@ def _iter_media_formats(info: dict) -> list[dict]:
     return []
 
 
+def _is_storyboard_format(fmt: dict) -> bool:
+    if fmt.get("ext") == "mhtml" or fmt.get("protocol") == "mhtml":
+        return True
+    note = str(fmt.get("format_note") or "").lower()
+    return "storyboard" in note
+
+
 def _info_has_dash_fragments(info: dict) -> bool:
-    return any(bool(fmt.get("fragments")) for fmt in _iter_media_formats(info))
+    """True when a real A/V format exposes a DASH fragment list (not storyboards)."""
+    formats = list(_iter_media_formats(info))
+    formats.extend(info.get("formats") or [])
+    for fmt in formats:
+        if _is_storyboard_format(fmt):
+            continue
+        if fmt.get("fragments"):
+            return True
+    return False
+
+
+def _youtube_url_has_nsig(url: str) -> bool:
+    return "n" in parse_qs(urlparse(url).query)
+
+
+def _parse_iso_boxes(data: bytes) -> list[tuple[str, int, int]]:
+    boxes: list[tuple[str, int, int]] = []
+    offset = 0
+    while offset + 8 <= len(data):
+        size = int.from_bytes(data[offset : offset + 4], "big")
+        kind = data[offset + 4 : offset + 8].decode("latin1", "replace")
+        header = 8
+        if size == 1:
+            if offset + 16 > len(data):
+                break
+            size = int.from_bytes(data[offset + 8 : offset + 16], "big")
+            header = 16
+        if size < header:
+            break
+        boxes.append((kind, offset, size))
+        offset += size
+    return boxes
+
+
+def _parse_sidx_box(data: bytes, box_offset: int) -> dict:
+    size = int.from_bytes(data[box_offset : box_offset + 4], "big")
+    version = data[box_offset + 8]
+    pos = box_offset + 12 + 4  # skip reference_ID
+    timescale = int.from_bytes(data[pos : pos + 4], "big")
+    pos += 4
+    if version == 0:
+        earliest = int.from_bytes(data[pos : pos + 4], "big")
+        pos += 4
+        first_offset = int.from_bytes(data[pos : pos + 4], "big")
+        pos += 4
+    else:
+        earliest = int.from_bytes(data[pos : pos + 8], "big")
+        pos += 8
+        first_offset = int.from_bytes(data[pos : pos + 8], "big")
+        pos += 8
+    pos += 2
+    count = int.from_bytes(data[pos : pos + 2], "big")
+    pos += 2
+    refs: list[tuple[int, int]] = []
+    for _ in range(count):
+        word = int.from_bytes(data[pos : pos + 4], "big")
+        pos += 4
+        duration = int.from_bytes(data[pos : pos + 4], "big")
+        pos += 8  # SAP flags
+        refs.append((word & 0x7FFFFFFF, duration))
+    return {
+        "timescale": timescale or 1,
+        "earliest": earliest,
+        "first_offset": first_offset,
+        "refs": refs,
+        "box_size": size,
+    }
+
+
+def _sidx_byte_span(
+    sidx: dict,
+    sidx_end: int,
+    start_seconds: float,
+    end_seconds: float,
+    *,
+    pad_seconds: float = _SIDX_PAD_SECONDS,
+) -> tuple[int, int, float]:
+    timescale = sidx["timescale"]
+    time_s = sidx["earliest"] / timescale
+    byte_off = sidx_end + int(sidx["first_offset"])
+    start_seconds = max(0.0, start_seconds - pad_seconds)
+    end_seconds = end_seconds + pad_seconds
+    media_start: int | None = None
+    media_end: int | None = None
+    first_time: float | None = None
+    for size, duration in sidx["refs"]:
+        next_time = time_s + duration / timescale
+        if next_time > start_seconds and media_start is None:
+            media_start = byte_off
+            first_time = time_s
+        if media_start is not None:
+            media_end = byte_off + size - 1
+            if next_time >= end_seconds:
+                break
+        time_s = next_time
+        byte_off += size
+    if media_start is None or media_end is None or first_time is None:
+        raise VodError("Could not map time range onto DASH sidx segments")
+    return media_start, media_end, first_time
+
+
+def _http_download_byte_range(
+    ydl: yt_dlp.YoutubeDL,
+    fmt: dict,
+    dest: Path,
+    start: int,
+    end: int,
+) -> None:
+    dest.unlink(missing_ok=True)
+    payload = dict(fmt)
+    payload.pop("downloader_options", None)
+    headers = HTTPHeaderDict(
+        {"Accept-Encoding": "identity"},
+        payload.get("http_headers"),
+    )
+    headers["Range"] = f"bytes={start}-{end}"
+    payload["http_headers"] = headers
+    params = {
+        "quiet": True,
+        "noprogress": True,
+        "continuedl": False,
+        "nopart": True,
+        "retries": 5,
+        "socket_timeout": 20,
+    }
+    span = end - start + 1
+    if span > _HTTP_RANGE_CHUNK_BYTES:
+        params["http_chunk_size"] = _HTTP_RANGE_CHUNK_BYTES
+    HttpFD(ydl, params).download(str(dest), payload)
+    if not dest.exists() or dest.stat().st_size <= 0:
+        raise VodError("Byte-range download produced an empty file")
+
+
+def _sidx_init_and_span(
+    ydl: yt_dlp.YoutubeDL,
+    fmt: dict,
+    dest_dir: Path,
+    stem: str,
+    time_range: TimeRange,
+) -> tuple[Path, float]:
+    probe = dest_dir / f"{stem}.probe.bin"
+    _http_download_byte_range(ydl, fmt, probe, 0, _SIDX_PROBE_BYTES - 1)
+    data = probe.read_bytes()
+    boxes = _parse_iso_boxes(data)
+    sidx_box = next((box for box in boxes if box[0] == "sidx"), None)
+    if sidx_box is None:
+        raise VodError("Stream has no DASH sidx index for ranged download")
+    _kind, sidx_off, sidx_size = sidx_box
+    needed = sidx_off + sidx_size
+    if needed > len(data):
+        _http_download_byte_range(ydl, fmt, probe, 0, needed - 1)
+        data = probe.read_bytes()
+    sidx = _parse_sidx_box(data, sidx_off)
+    sidx_end = sidx_off + int(sidx["box_size"])
+    media_start, media_end, first_time = _sidx_byte_span(
+        sidx,
+        sidx_end,
+        time_range.start_seconds,
+        time_range.end_seconds,
+    )
+    init_path = dest_dir / f"{stem}.init.bin"
+    media_path = dest_dir / f"{stem}.media.bin"
+    assembled = dest_dir / f"{stem}.mp4"
+    _http_download_byte_range(ydl, fmt, init_path, 0, sidx_end - 1)
+    _http_download_byte_range(ydl, fmt, media_path, media_start, media_end)
+    assembled.write_bytes(init_path.read_bytes() + media_path.read_bytes())
+    return assembled, first_time
 
 
 def _friendly_download_error(
@@ -594,6 +840,11 @@ def _friendly_download_error(
             "to a cookies.txt export from a logged-in browser session."
         )
     if "login" in lower or "401" in msg or "403" in msg:
+        if "ffmpeg" in lower:
+            return (
+                "YouTube blocked ffmpeg from fetching this stream (HTTP 403). "
+                "Try a TV/web player client, or re-export cookies.txt."
+            )
         if platform == "youtube":
             return (
                 "This video may require login. "
@@ -681,8 +932,13 @@ def _stream_url_from_info(info: dict) -> str:
 
 
 def _http_headers_from_info(info: dict) -> dict[str, str]:
-    headers = info.get("http_headers") or {}
-    return {str(k): str(v) for k, v in headers.items()}
+    headers = {
+        str(k): str(v) for k, v in (info.get("http_headers") or {}).items()
+    }
+    for fmt in _iter_media_formats(info):
+        for key, value in (fmt.get("http_headers") or {}).items():
+            headers.setdefault(str(key), str(value))
+    return headers
 
 
 def _media_inputs_from_info(info: dict) -> tuple[list[str], dict[str, str]]:
@@ -1246,11 +1502,8 @@ def _ffmpeg_clip_via_ydl(
     """Resolve signed stream URL(s) via yt-dlp, then cut with ffmpeg (+ headers)."""
     format_selector = YOUTUBE_LIVE_FORMAT if (platform == "youtube" and is_live) else None
     if platform == "youtube" and not is_live:
-        # Prefer a single muxed progressive/HLS URL for reliable ffmpeg seeks.
-        format_selector = (
-            "b[ext=mp4][protocol^=http]/b[ext=mp4]/"
-            "bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/best"
-        )
+        # ffmpeg 403s on separate A/V googlevideo URLs; muxed itag 18 still seeks.
+        format_selector = YOUTUBE_FFMPEG_FORMAT
     inputs, headers = _extract_media_inputs(
         url,
         platform,
@@ -1546,6 +1799,95 @@ def _slice_fragments_for_range(info: dict, time_range: TimeRange) -> float:
     return float(slice_offset)
 
 
+def _ytdlp_sidx_byte_range(
+    url: str,
+    platform: Platform,
+    time_range: TimeRange,
+    output_path: Path,
+    job: Job,
+    segment_index: int,
+    *,
+    playlist_index: int | None = None,
+) -> None:
+    """Clip HD YouTube DASH by downloading sidx-mapped byte ranges.
+
+    ffmpeg cannot open these googlevideo URLs (unbounded GET → 403). yt-dlp's
+    HTTP downloader can, once `available_at` has elapsed, as long as the URL
+    carries an n-sig (web_embedded). android_vr HD is throttled after ~30MB.
+    """
+    title = job.segments[segment_index].title
+    ydl_opts = {
+        **_base_ydl_opts(platform, playlist_index=playlist_index, is_live=False),
+        "skip_download": True,
+        "format": YOUTUBE_FORMAT,
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if not info:
+                raise VodError("Could not fetch video metadata")
+            if playlist_index is not None and info.get("_type") == "playlist":
+                entries = [e for e in (info.get("entries") or []) if e]
+                if not entries:
+                    raise VodError("Could not fetch video metadata")
+                info = entries[0]
+            formats = [
+                fmt
+                for fmt in _iter_media_formats(info)
+                if fmt.get("url") and not _is_storyboard_format(fmt)
+            ]
+            formats.sort(
+                key=lambda fmt: 0 if fmt.get("vcodec") not in {None, "none"} else 1
+            )
+            if not formats:
+                raise VodError("No downloadable YouTube formats")
+            if not any(_youtube_url_has_nsig(str(fmt.get("url") or "")) for fmt in formats):
+                raise VodError("YouTube HD URLs are missing n-sig; cannot byte-range")
+            _emit_progress(
+                job,
+                segment_index,
+                2.0,
+                f"Downloading {title} — indexing…",
+            )
+            with tempfile.TemporaryDirectory(prefix="sidx-") as tmp:
+                tmpdir = Path(tmp)
+                tracks: list[Path] = []
+                first_time = 0.0
+                for index, fmt in enumerate(formats[:2]):
+                    assembled, track_start = _sidx_init_and_span(
+                        ydl,
+                        fmt,
+                        tmpdir,
+                        f"t{index}",
+                        time_range,
+                    )
+                    tracks.append(assembled)
+                    if fmt.get("vcodec") not in {None, "none"} or index == 0:
+                        first_time = track_start
+                    _emit_progress(
+                        job,
+                        segment_index,
+                        10.0 + (70.0 * (index + 1) / max(len(formats[:2]), 1)),
+                        f"Downloading {title} — {'audio' if index else 'video'}…",
+                    )
+                relative_start = max(0.0, time_range.start_seconds - first_time)
+                relative_range = TimeRange(
+                    start_seconds=relative_start,
+                    end_seconds=relative_start + time_range.duration_seconds,
+                )
+                _ffmpeg_clip(
+                    [str(path) for path in tracks],
+                    relative_range,
+                    output_path,
+                    job,
+                    segment_index,
+                )
+    except VodError:
+        raise
+    except Exception as exc:
+        raise _wrap_platform_error(exc, platform) from exc
+
+
 def _ytdlp_dash_fragment_range(
     url: str,
     platform: Platform,
@@ -1753,6 +2095,7 @@ def download_segment(
     # the client cache is stale.
     info: dict | None = None
     is_post_live = False
+    has_dash_fragments = False
     source_duration = 0.0
     try:
         info = _extract_info(
@@ -1762,6 +2105,7 @@ def download_segment(
             is_live = True
         is_post_live = _info_is_post_live(info)
         source_duration = float(info.get("duration") or 0)
+        has_dash_fragments = _info_has_dash_fragments(info)
     except YouTubeCookiesError:
         raise
     except VodError:
@@ -1894,26 +2238,43 @@ def download_segment(
             ),
         ]
     elif platform == "youtube":
-        # Ended livestreams (post_live) only expose DASH with hang=1 URLs.
-        # ffmpeg -ss and yt-dlp download_ranges both hang on those — slice
-        # fragments with yt-dlp's native downloader instead.
-        strategies = [
-            (
-                "dash fragment slice",
-                lambda: _ytdlp_dash_fragment_range(
-                    download_url,
-                    platform,
-                    time_range,
-                    output_path,
-                    job,
-                    segment_index,
-                    playlist_index=playlist_index,
-                ),
-            ),
-        ]
-        if not is_post_live:
+        # True post_live DASH (hang=1) cannot be ffmpeg-seeked — slice fragments.
+        # Former livestreams that YouTube has already processed (`was_live`,
+        # HTTPS, no fragment lists) are normal VODs and must use ranged ffmpeg /
+        # yt-dlp. video-scraper used the same post_live gate; that wrongly
+        # skipped every fallback once the VOD finished processing.
+        strategies = []
+        if has_dash_fragments:
+            strategies.append(
+                (
+                    "dash fragment slice",
+                    lambda: _ytdlp_dash_fragment_range(
+                        download_url,
+                        platform,
+                        time_range,
+                        output_path,
+                        job,
+                        segment_index,
+                        playlist_index=playlist_index,
+                    ),
+                )
+            )
+        hang_risk = is_post_live and has_dash_fragments
+        if not hang_risk:
             strategies.extend(
                 [
+                    (
+                        "sidx byte range",
+                        lambda: _ytdlp_sidx_byte_range(
+                            download_url,
+                            platform,
+                            time_range,
+                            output_path,
+                            job,
+                            segment_index,
+                            playlist_index=playlist_index,
+                        ),
+                    ),
                     (
                         "ffmpeg segment",
                         lambda: _ffmpeg_clip_via_ydl(
@@ -1959,23 +2320,22 @@ def download_segment(
                     ),
                 ]
             )
-        # Only for short VODs — never for multi-hour content / former lives.
-        if source_duration and source_duration <= FULL_DOWNLOAD_FALLBACK_MAX_SECONDS:
-            strategies.append(
-                (
-                    "full download + trim",
-                    lambda: _ytdlp_full_then_ffmpeg_clip(
-                        download_url,
-                        platform,
-                        time_range,
-                        output_path,
-                        job,
-                        segment_index,
-                        playlist_index=playlist_index,
-                        is_live=False,
-                    ),
+            if source_duration and source_duration <= FULL_DOWNLOAD_FALLBACK_MAX_SECONDS:
+                strategies.append(
+                    (
+                        "full download + trim",
+                        lambda: _ytdlp_full_then_ffmpeg_clip(
+                            download_url,
+                            platform,
+                            time_range,
+                            output_path,
+                            job,
+                            segment_index,
+                            playlist_index=playlist_index,
+                            is_live=False,
+                        ),
+                    )
                 )
-            )
     else:
         media_holder: dict[str, tuple[list[str], dict[str, str]]] = {}
 
@@ -2054,6 +2414,11 @@ def _ffmpeg_full_via_ydl(
         platform,
         playlist_index=playlist_index,
         is_live=is_live,
+        format_selector=(
+            YOUTUBE_FFMPEG_FORMAT
+            if platform == "youtube" and not is_live
+            else None
+        ),
     )
     _ffmpeg_download_full(
         inputs[0],

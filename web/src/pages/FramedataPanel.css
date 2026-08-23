@@ -1,0 +1,322 @@
+.fd {
+  display: grid;
+  /* minmax(0,…) so wide tables scroll inside .fd__scroll instead of stretching the page. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding-bottom: 48px;
+}
+
+.fd__head h2 {
+  margin: 6px 0 8px;
+  font-family: var(--font);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.fd__kicker {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.fd__lede {
+  margin: 0;
+  max-width: 40rem;
+  color: #c8cdd2;
+  line-height: 1.5;
+}
+
+.fd__lede a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.fd__forms,
+.fd__jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fd__forms button,
+.fd__jump button {
+  padding: 7px 12px;
+  border: 1px solid #2a2a2a;
+  background: #0d0f12;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+}
+
+.fd__forms button:hover,
+.fd__jump button:hover,
+.fd__forms button.is-active {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, #fff);
+}
+
+.fd__forms button.is-active {
+  background: color-mix(in srgb, var(--c1, var(--accent)) 18%, #0d0f12);
+}
+
+.fd__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.fd__tools input[type="search"] {
+  flex: 1 1 240px;
+  padding: 8px 12px;
+  border: 1px solid #222;
+  background: #0d0f12;
+  color: var(--ink);
+}
+
+.fd__tools input[type="search"]:focus {
+  outline: 1px solid var(--c1, var(--accent));
+}
+
+.fd__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.fd__section {
+  min-width: 0;
+  scroll-margin-top: 12px;
+}
+
+.fd__section h3 {
+  margin: 0 0 8px;
+  font-family: var(--font);
+  font-size: 1rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #fff;
+  border-left: 3px solid var(--c1, var(--accent));
+  padding-left: 10px;
+}
+
+.fd__scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  background: #0b0c0f;
+}
+
+.fd__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd__table th,
+.fd__table td {
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+  border-bottom: 1px solid #16181c;
+}
+
+.fd__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #101318;
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.fd__table tbody th {
+  font-weight: 600;
+  color: #fff;
+}
+
+.fd__table tbody tr:hover td,
+.fd__table tbody tr:hover th {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.fd__table tr.is-open td,
+.fd__table tr.is-open th {
+  background: color-mix(in srgb, var(--c1, var(--accent)) 12%, #0b0c0f);
+}
+
+.fd__table td {
+  color: #d7dbe0;
+}
+
+/* Notes run long; let them wrap instead of stretching the table. */
+.fd__notes-col {
+  white-space: normal;
+  min-width: 220px;
+  max-width: 360px;
+  color: var(--muted) !important;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.fd__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fd__name:hover {
+  color: var(--c1, var(--accent));
+}
+
+.fd__name--plain {
+  cursor: default;
+  padding-left: 16px;
+}
+
+.fd__caret {
+  width: 10px;
+  color: var(--c1, var(--accent));
+  font-size: 0.7rem;
+}
+
+.fd__gif-row td {
+  white-space: normal;
+  background: #08090b;
+  padding: 12px 10px;
+}
+
+.fd__gifs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.fd__gifs .gif-player {
+  max-width: min(420px, 100%);
+}
+
+.fd__cards {
+  display: grid;
+  gap: 12px;
+}
+
+.fd__card {
+  border: 1px solid var(--line);
+  background: #0b0c0f;
+  padding: 12px;
+}
+
+.fd__card h4 {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 0.86rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.fd__card.is-open h4 {
+  margin-bottom: 10px;
+}
+
+.fd__count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+}
+
+.fd__card-notes {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.fd__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.fd__stats div {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: #0b0c0f;
+}
+
+.fd__stats dt {
+  color: var(--muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.fd__stats dd {
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd__empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.fd__missing {
+  border: 1px solid var(--line);
+  background: #0b0c0f;
+  padding: 18px;
+  max-width: 40rem;
+}
+
+.fd__missing h2 {
+  margin: 6px 0 8px;
+  font-family: var(--font);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.fd__missing p {
+  margin: 0 0 12px;
+  color: #c8cdd2;
+  line-height: 1.5;
+}
+
+.fd__missing pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #222;
+  background: #08090b;
+  color: var(--accent);
+  overflow-x: auto;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 720px) {
+  .fd__notes-col {
+    min-width: 160px;
+  }
+}

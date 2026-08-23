@@ -80,7 +80,6 @@ const DEBUT_SLUGS: Record<SmashGameId, readonly string[]> = {
     "shulk",
     "bowser-jr",
     "duck-hunt",
-    "dark-pit",
     "lucina",
     "ryu",
     "cloud",
@@ -89,12 +88,9 @@ const DEBUT_SLUGS: Record<SmashGameId, readonly string[]> = {
   ],
   ultimate: [
     "inkling",
-    "daisy",
     "ridley",
-    "simon",
-    "richter",
+    "belmonts",
     "chrom",
-    "dark-samus",
     "ken",
     "king-k-rool",
     "isabelle",
@@ -118,6 +114,12 @@ const DEBUT_BY_SLUG = new Map<string, SmashGameId>(
   SMASH_GAMES.flatMap((game) => DEBUT_SLUGS[game.id].map((slug) => [slug, game.id] as const)),
 );
 
+export type FighterVisual = {
+  slug: string;
+  color: string;
+  colorDeep: string;
+};
+
 export type Fighter = {
   slug: string;
   name: string;
@@ -128,14 +130,24 @@ export type Fighter = {
   colorDeep: string;
   monogram: string;
   debut: SmashGameId;
+  aliases?: readonly string[];
+  visuals?: readonly FighterVisual[];
 };
 
 const FIGHTER_BASE: Omit<Fighter, "debut">[] = [
   { slug: "mario", name: "Mario", label: "MARIO", series: "Super Mario", color: "#d62828", colorDeep: "#7a1212", monogram: "M" },
   { slug: "donkey-kong", name: "Donkey Kong", label: "DONKEY\nKONG", series: "Donkey Kong", color: "#8b5a2b", colorDeep: "#3d2410", monogram: "DK" },
   { slug: "link", name: "Link", label: "LINK", series: "The Legend of Zelda", color: "#2d8a4e", colorDeep: "#0f3d22", monogram: "L" },
-  { slug: "samus", name: "Samus", label: "SAMUS", series: "Metroid", color: "#c45c12", colorDeep: "#5a2408", monogram: "S" },
-  { slug: "dark-samus", name: "Dark Samus", label: "DARK\nSAMUS", series: "Metroid", color: "#3d4a7a", colorDeep: "#12182e", monogram: "DS" },
+  {
+    slug: "samus",
+    name: "Samus",
+    label: "SAMUS",
+    series: "Metroid",
+    color: "#c45c12",
+    colorDeep: "#5a2408",
+    monogram: "S",
+    aliases: ["Dark Samus"],
+  },
   { slug: "yoshi", name: "Yoshi", label: "YOSHI", series: "Yoshi", color: "#5cb85c", colorDeep: "#1e5a1e", monogram: "Y" },
   { slug: "kirby", name: "Kirby", label: "KIRBY", series: "Kirby", color: "#f5a0c0", colorDeep: "#a04a6e", monogram: "K" },
   { slug: "fox", name: "Fox", label: "FOX", series: "Star Fox", color: "#c4c4c4", colorDeep: "#4a4a4a", monogram: "F" },
@@ -145,8 +157,16 @@ const FIGHTER_BASE: Omit<Fighter, "debut">[] = [
   { slug: "captain-falcon", name: "Captain Falcon", label: "CAPTAIN\nFALCON", series: "F-Zero", color: "#1a3a8a", colorDeep: "#0a1538", monogram: "CF" },
   { slug: "jigglypuff", name: "Jigglypuff", label: "JIGGLYPUFF", series: "Pokémon", color: "#f3c4d8", colorDeep: "#8a4a68", monogram: "J" },
 
-  { slug: "peach", name: "Peach", label: "PEACH", series: "Super Mario", color: "#f4a6c8", colorDeep: "#8a3a5e", monogram: "P" },
-  { slug: "daisy", name: "Daisy", label: "DAISY", series: "Super Mario", color: "#f0a030", colorDeep: "#7a4a08", monogram: "D" },
+  {
+    slug: "peach",
+    name: "Peach",
+    label: "PEACH",
+    series: "Super Mario",
+    color: "#f4a6c8",
+    colorDeep: "#8a3a5e",
+    monogram: "P",
+    aliases: ["Daisy"],
+  },
   { slug: "bowser", name: "Bowser", label: "BOWSER", series: "Super Mario", color: "#6b8f2a", colorDeep: "#2a3a0c", monogram: "B" },
   { slug: "ice-climbers", name: "Ice Climbers", label: "ICE\nCLIMBERS", series: "Ice Climber", color: "#4aa3d8", colorDeep: "#164868", monogram: "IC" },
   { slug: "sheik", name: "Sheik", label: "SHEIK", series: "The Legend of Zelda", color: "#6b6b8a", colorDeep: "#222234", monogram: "SH" },
@@ -164,8 +184,16 @@ const FIGHTER_BASE: Omit<Fighter, "debut">[] = [
   { slug: "chrom", name: "Chrom", label: "CHROM", series: "Fire Emblem", color: "#2c4a8a", colorDeep: "#101c38", monogram: "CH" },
   { slug: "mr-game-and-watch", name: "Mr. Game & Watch", label: "MR. GAME\n& WATCH", series: "Game & Watch", color: "#1a1a1a", colorDeep: "#000000", monogram: "GW" },
   { slug: "meta-knight", name: "Meta Knight", label: "META\nKNIGHT", series: "Kirby", color: "#2a2a6a", colorDeep: "#0c0c28", monogram: "MK" },
-  { slug: "pit", name: "Pit", label: "PIT", series: "Kid Icarus", color: "#e8e0c8", colorDeep: "#5a4a20", monogram: "P" },
-  { slug: "dark-pit", name: "Dark Pit", label: "DARK PIT", series: "Kid Icarus", color: "#3a3a48", colorDeep: "#101018", monogram: "DP" },
+  {
+    slug: "pit",
+    name: "Pit",
+    label: "PIT",
+    series: "Kid Icarus",
+    color: "#e8e0c8",
+    colorDeep: "#5a4a20",
+    monogram: "P",
+    aliases: ["Dark Pit"],
+  },
   { slug: "zero-suit-samus", name: "Zero Suit Samus", label: "ZERO SUIT\nSAMUS", series: "Metroid", color: "#2a6aaa", colorDeep: "#0c2848", monogram: "ZSS" },
   { slug: "wario", name: "Wario", label: "WARIO", series: "Wario", color: "#f0d020", colorDeep: "#6a5a08", monogram: "W" },
   { slug: "snake", name: "Snake", label: "SNAKE", series: "Metal Gear", color: "#4a5a3a", colorDeep: "#181e10", monogram: "SN" },
@@ -202,8 +230,20 @@ const FIGHTER_BASE: Omit<Fighter, "debut">[] = [
   { slug: "inkling", name: "Inkling", label: "INKLING", series: "Splatoon", color: "#f06020", colorDeep: "#5a2008", monogram: "IN" },
 
   { slug: "ridley", name: "Ridley", label: "RIDLEY", series: "Metroid", color: "#6a3a8a", colorDeep: "#241038", monogram: "RI" },
-  { slug: "simon", name: "Simon", label: "SIMON", series: "Castlevania", color: "#8a2a2a", colorDeep: "#2e0c0c", monogram: "SI" },
-  { slug: "richter", name: "Richter", label: "RICHTER", series: "Castlevania", color: "#3a3a8a", colorDeep: "#101038", monogram: "RC" },
+  {
+    slug: "belmonts",
+    name: "Belmonts",
+    label: "BELMONTS",
+    series: "Castlevania",
+    color: "#8a2a2a",
+    colorDeep: "#2e0c0c",
+    monogram: "BE",
+    aliases: ["Simon", "Richter", "Belmont"],
+    visuals: [
+      { slug: "simon", color: "#8a2a2a", colorDeep: "#2e0c0c" },
+      { slug: "richter", color: "#3a3a8a", colorDeep: "#101038" },
+    ],
+  },
   { slug: "king-k-rool", name: "King K. Rool", label: "KING\nK. ROOL", series: "Donkey Kong", color: "#3a8a3a", colorDeep: "#143814", monogram: "KR" },
   { slug: "isabelle", name: "Isabelle", label: "ISABELLE", series: "Animal Crossing", color: "#f0c040", colorDeep: "#6a5010", monogram: "IS" },
   { slug: "incineroar", name: "Incineroar", label: "INCINEROAR", series: "Pokémon", color: "#c43020", colorDeep: "#4a1008", monogram: "IR" },
@@ -235,6 +275,21 @@ export const FIGHTERS: Fighter[] = FIGHTER_BASE.map((fighter) => {
 
 export const FIGHTER_BY_SLUG = new Map(FIGHTERS.map((f) => [f.slug, f]));
 
+const SLUG_ALIASES = new Map<string, string>();
+for (const fighter of FIGHTERS) {
+  for (const visual of fighter.visuals ?? []) {
+    if (visual.slug !== fighter.slug) SLUG_ALIASES.set(visual.slug, fighter.slug);
+  }
+  for (const alias of fighter.aliases ?? []) {
+    const hyphen = alias.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (hyphen && hyphen !== fighter.slug) SLUG_ALIASES.set(hyphen, fighter.slug);
+  }
+}
+
+export function canonicalFighterSlug(slug: string): string {
+  return SLUG_ALIASES.get(slug) ?? slug;
+}
+
 export function fightersForGame(id: SmashGameId, pool: readonly Fighter[] = FIGHTERS): Fighter[] {
   const order = new Map(DEBUT_SLUGS[id].map((slug, index) => [slug, index]));
   return pool
@@ -243,14 +298,81 @@ export function fightersForGame(id: SmashGameId, pool: readonly Fighter[] = FIGH
 }
 
 export function getFighter(slug: string): Fighter | undefined {
-  return FIGHTER_BY_SLUG.get(slug);
+  return FIGHTER_BY_SLUG.get(canonicalFighterSlug(slug));
+}
+
+/** Fold names so "R.O.B.", "Pyra/Mythra", and "Pokémon Trainer" match our slugs. */
+export function foldFighterName(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+const FIGHTER_BY_FOLDED = new Map<string, Fighter>();
+for (const fighter of FIGHTERS) {
+  FIGHTER_BY_FOLDED.set(foldFighterName(fighter.name), fighter);
+  FIGHTER_BY_FOLDED.set(foldFighterName(fighter.slug.replace(/-/g, " ")), fighter);
+  for (const alias of fighter.aliases ?? []) {
+    FIGHTER_BY_FOLDED.set(foldFighterName(alias), fighter);
+  }
+}
+
+export function fighterFromName(name: string): Fighter | undefined {
+  return FIGHTER_BY_FOLDED.get(foldFighterName(name));
+}
+
+const SESSION_VISUAL = new Map<string, FighterVisual>();
+
+export function pickFighterVisual(fighter: Fighter): FighterVisual {
+  const hit = SESSION_VISUAL.get(fighter.slug);
+  if (hit) return hit;
+  const options = fighter.visuals;
+  const visual = options?.length
+    ? options[Math.floor(Math.random() * options.length)]!
+    : { slug: fighter.slug, color: fighter.color, colorDeep: fighter.colorDeep };
+  SESSION_VISUAL.set(fighter.slug, visual);
+  return visual;
+}
+
+export function visualAssetSlug(slug: string): string {
+  const fighter = getFighter(slug);
+  return fighter ? pickFighterVisual(fighter).slug : slug;
 }
 
 export function fighterIconSrc(slug: string): string {
-  return `/icons/${slug}.png`;
+  return `/icons/${visualAssetSlug(slug)}.png`;
+}
+
+export function fighterHeadSrc(slug: string): string {
+  return `/heads/${visualAssetSlug(slug)}.png`;
+}
+
+export function fighterMatchesQuery(fighter: Fighter, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const slugQ = q.replace(/\s+/g, "-");
+  return (
+    fighter.name.toLowerCase().includes(q) ||
+    fighter.slug.includes(slugQ) ||
+    fighter.monogram.toLowerCase().includes(q) ||
+    fighter.series.toLowerCase().includes(q) ||
+    (fighter.aliases ?? []).some((alias) => alias.toLowerCase().includes(q))
+  );
 }
 
 export function pickRandomFighter(excludeSlug?: string): Fighter {
   const pool = excludeSlug ? FIGHTERS.filter((f) => f.slug !== excludeSlug) : FIGHTERS;
   return pool[Math.floor(Math.random() * pool.length)]!;
+}
+
+/** Roster order: Smash 64 → Ultimate, same grouping as the home grid. */
+const ROSTER: Fighter[] = SMASH_GAMES.flatMap((game) => fightersForGame(game.id));
+
+export function adjacentFighter(slug: string, step: -1 | 1): Fighter {
+  const index = ROSTER.findIndex((fighter) => fighter.slug === slug);
+  const from = index < 0 ? 0 : index;
+  return ROSTER[(from + step + ROSTER.length) % ROSTER.length]!;
 }

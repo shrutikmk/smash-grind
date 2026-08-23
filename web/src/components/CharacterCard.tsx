@@ -7,6 +7,7 @@ type Props = {
   fighter: Fighter;
   to?: string;
   marked?: boolean;
+  pendingReview?: boolean;
   selected?: boolean;
   compact?: boolean;
 };
@@ -15,6 +16,7 @@ export default function CharacterCard({
   fighter,
   to,
   marked = false,
+  pendingReview = false,
   selected = false,
   compact = false,
 }: Props) {
@@ -23,9 +25,11 @@ export default function CharacterCard({
     "char-card",
     compact ? "char-card--compact" : "",
     selected ? "char-card--selected" : "",
+    pendingReview ? "char-card--pending" : "",
   ]
     .filter(Boolean)
     .join(" ");
+  const title = pendingReview ? `${fighter.name} — unfinished VODs to review` : fighter.name;
 
   const inner = (
     <>
@@ -49,19 +53,20 @@ export default function CharacterCard({
           <span key={line}>{line}</span>
         ))}
       </span>
+      {pendingReview ? <span className="visually-hidden">Unfinished VODs to review</span> : null}
     </>
   );
 
   if (to) {
     return (
-      <Link className={className} to={to} title={fighter.name}>
+      <Link className={className} to={to} title={title}>
         {inner}
       </Link>
     );
   }
 
   return (
-    <div className={className} title={fighter.name}>
+    <div className={className} title={title}>
       {inner}
     </div>
   );

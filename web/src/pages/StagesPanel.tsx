@@ -12,20 +12,20 @@ import type { CharacterOutlet } from "./characterOutlet";
 import "./StagesPanel.css";
 
 export default function StagesPanel() {
-  const { fighter } = useOutletContext<CharacterOutlet>();
-  const [order, setOrder] = useState<string[]>(() => getStageOrder(fighter.slug));
+  const { fighter, storeId } = useOutletContext<CharacterOutlet>();
+  const [order, setOrder] = useState<string[]>(() => getStageOrder(storeId));
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
 
   useEffect(() => {
-    setOrder(getStageOrder(fighter.slug));
+    setOrder(getStageOrder(storeId));
     setDragging(null);
     setOver(null);
-  }, [fighter.slug]);
+  }, [storeId]);
 
   function persist(next: string[]) {
     setOrder(next);
-    setStageOrder(fighter.slug, next);
+    setStageOrder(storeId, next);
   }
 
   function onDragStart(event: DragEvent<HTMLLIElement>, id: string) {
@@ -65,7 +65,7 @@ export default function StagesPanel() {
             <h2>Stages — {fighter.name}</h2>
             <p className="stages__lede">
               Drag to rank where you want to take {fighter.name}, best at the top. The order is saved
-              on this character in this browser.
+              locally with this character.
             </p>
           </div>
           {customized ? (
@@ -74,6 +74,19 @@ export default function StagesPanel() {
             </button>
           ) : null}
         </header>
+
+        <ol className="stages__strip" aria-label="Current ranking">
+          {order.map((id, index) => {
+            const stage = getLegalStage(id);
+            if (!stage) return null;
+            return (
+              <li key={id}>
+                <span>{index + 1}</span>
+                {stage.shortName}
+              </li>
+            );
+          })}
+        </ol>
 
         <ol className="stages__list" aria-label={`${fighter.name} stage ranking`}>
           {order.map((id, index) => {
@@ -110,7 +123,7 @@ export default function StagesPanel() {
                     <span className="stage-card__abbr">{stage.shortName}</span>
                   </p>
                 </div>
-                <div className="stage-card__tools">
+                <div className="stage-card__tools" onMouseDown={(event) => event.stopPropagation()}>
                   <button
                     type="button"
                     aria-label={`Move ${stage.name} up`}

@@ -49,6 +49,34 @@
   border-color: #fff;
 }
 
+.stages__strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stages__strip li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid #222;
+  background: #0d0f12;
+  color: #c8cdd2;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stages__strip span {
+  color: var(--c1, var(--accent));
+  font-family: var(--font);
+  font-size: 0.85rem;
+}
+
 .stages__list {
   display: grid;
   gap: 10px;
@@ -73,7 +101,7 @@
 
 .stage-card.is-over {
   border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, #222);
-  box-shadow: inset 0 2px 0 var(--c1, var(--accent));
+  background: color-mix(in srgb, var(--c1, var(--accent)) 10%, #0d0f12);
 }
 
 .stage-card.is-dragging {

@@ -1,6 +1,6 @@
 .vods__head {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 20px;
@@ -14,55 +14,102 @@
   text-transform: uppercase;
 }
 
-.vods__head h2,
-.vod-player__bar h3 {
-  margin: 6px 0 8px;
+.vods__head h2 {
+  margin: 6px 0 0;
   font-family: var(--font);
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1;
 }
 
-.vods__lede {
-  margin: 0;
-  max-width: 40rem;
-  color: #c8cdd2;
-  line-height: 1.5;
+.vods__count {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
 }
 
 .vods__add {
   flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
-  color: var(--c1, var(--accent));
-  font-size: 1.6rem;
-  line-height: 1;
+  padding: 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--c1, var(--accent)) 45%, #3a3a3a);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 12%, #0d0f12);
+  color: #fff;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
 }
 
 .vods__add:hover {
-  border-color: var(--c1, var(--accent));
-  color: #fff;
+  border-color: #fff;
 }
 
 .vods__empty {
-  min-height: 36vh;
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: 10px;
+  min-height: 0;
   padding: 28px 24px;
-  border: 1px dashed #2a2a2a;
+  border: 1px solid #222;
+  background: #0d0f12;
+  text-align: center;
+}
+
+.vods__empty-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 6px;
+  border: 1px solid color-mix(in srgb, var(--c1, var(--accent)) 42%, #2a2a2a);
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0 12px, transparent 12px),
-    #0d0f12;
+    radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c1, var(--accent)) 22%, #14161a), #08090b 72%);
+  color: var(--c1, var(--accent));
+  font-size: 1.15rem;
+}
+
+.vods__empty h3 {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 1.2rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.1;
 }
 
 .vods__empty p {
   margin: 0;
-  max-width: 36rem;
+  max-width: 28rem;
   color: var(--muted);
   line-height: 1.5;
+}
+
+.vods__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.vods__empty-actions button {
+  padding: 9px 14px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
+
+.vods__empty-actions .vods__empty-primary {
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 45%, #3a3a3a);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, #0d0f12);
+}
+
+.vods__empty-actions button:hover {
+  border-color: #fff;
 }
 
 .vods__grid {
@@ -80,13 +127,15 @@
   border: 1px solid #222;
   background: #0d0f12;
   min-height: 100%;
+  transition: border-color 0.12s ease;
 }
 
-.vod-card.is-selected {
-  border-color: color-mix(in srgb, var(--c1, var(--accent)) 55%, #222);
+.vod-card:hover {
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 45%, #222);
 }
 
-.vod-card.is-done {
+.vod-card.is-done,
+.vod-card.is-archived {
   opacity: 0.78;
 }
 
@@ -161,18 +210,31 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px 12px;
+  border-top: 1px solid #1c1c1c;
 }
 
-.vod-card__tools label {
+.vod-card__done {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: #c8cdd2;
-  font-size: 0.78rem;
-  letter-spacing: 0.06em;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.vod-card__done input {
+  accent-color: var(--c1, var(--accent));
+}
+
+.vod-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 .vod-card__tools button {
@@ -180,7 +242,7 @@
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -189,33 +251,83 @@
   color: #fff;
 }
 
-.vod-player {
-  margin-top: 22px;
-  padding: 16px;
-  border: 1px solid #222;
+.vod-card__danger:hover {
+  color: #f0a0a0;
+}
+
+.vod-watch {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: #0d0f12;
 }
 
-.vod-player__bar {
+.vod-watch.is-dragging,
+.vod-watch.is-dragging * {
+  user-select: none;
+}
+
+.vod-watch.is-dragging .vod-watch__media,
+.vod-watch.is-dragging .vod-watch__notes {
+  pointer-events: none;
+}
+
+.vod-watch__bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: 12px;
-  margin-bottom: 12px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid #1c1c1c;
 }
 
-.vod-player__bar h3 {
+.vod-watch__back {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-top: 2px;
+  border: 1px solid #2a2a2a;
+  background: #08090b;
+  color: #d0d4d8;
+  font-size: 1.15rem;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.vod-watch__back:hover {
+  border-color: #fff;
+  color: #fff;
+}
+
+.vod-watch__title {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.vod-watch__title h2 {
   margin: 4px 0 0;
+  font-family: var(--font);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.1;
+  font-size: clamp(1.05rem, 2vw, 1.45rem);
 }
 
-.vod-player__actions {
+.vod-watch__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  margin-left: auto;
 }
 
-.vod-player__actions label {
+.vod-watch__done {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -225,25 +337,194 @@
   font-size: 0.78rem;
 }
 
-.vod-player__actions button {
-  padding: 6px 10px;
-  border: 1px solid #3a3a3a;
+.vod-watch__delete-video {
+  padding: 0;
+  border: 0;
   background: transparent;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
+
+.vod-watch__delete-video:hover {
   color: #fff;
 }
 
-.vod-player__frame {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  background: #000;
+.vod-watch__panes {
+  flex: 1;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.vod-player__frame video,
-.vod-player__frame iframe {
+.vod-watch__video {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 var(--vod-split, 58%);
+  width: var(--vod-split, 58%);
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0d0f12;
+}
+
+.vod-watch__media {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  background: #000;
+  overflow: hidden;
+}
+
+.vod-watch__media video,
+.vod-watch__media iframe,
+.vod-embed {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   border: 0;
+  object-fit: contain;
+}
+
+.vod-embed > div,
+.vod-embed iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.vod-watch__video .vod-player__stamps {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 10px 12px 12px;
+}
+
+.vod-player__xfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.vod-player__xfer.is-error {
+  color: #f0a0a0;
+}
+
+.vod-player__xfer-bar {
+  flex: 1 1 96px;
+  height: 4px;
+  min-width: 72px;
+  overflow: hidden;
+  background: #1c1c1c;
+}
+
+.vod-player__xfer-bar i {
+  display: block;
+  height: 100%;
+  background: var(--c1, var(--accent));
+}
+
+.vod-player__xfer button {
+  padding: 4px 8px;
+  border: 1px solid #2a2a2a;
+  background: #08090b;
+  color: #c8cdd2;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.vod-player__xfer button:hover {
+  border-color: #fff;
+  color: #fff;
+}
+
+.vod-watch__gutter {
+  flex: 0 0 10px;
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid #1c1c1c;
+  border-right: 1px solid #1c1c1c;
+  background: #101214;
+  cursor: col-resize;
+}
+
+.vod-watch__gutter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.vod-watch__gutter:hover::after,
+.vod-watch.is-dragging .vod-watch__gutter::after {
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.vod-watch__notes {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.vod-watch__notes-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 12px 14px 8px;
+  background: #0d0f12;
+}
+
+.vod-watch__notes .notepad {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
+  padding: 0 14px 12px;
+}
+
+.vod-watch__notes .notepad--compact .tiptap,
+.vod-watch__notes .notepad--compact .notepad__doc {
+  min-height: 0;
+  padding: 8px 2px 64px;
+}
+
+.vod-player__hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+
+.vod-player__hint kbd {
+  padding: 0 5px;
+  border: 1px solid #2a2a2a;
+  background: #16181c;
+  font: inherit;
+  font-size: 0.9em;
 }
 
 .vod-player__fallback {
@@ -255,6 +536,13 @@
   padding: 24px;
   color: #c8cdd2;
   text-align: center;
+}
+
+.vod-player__fallback--overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgba(7, 8, 10, 0.82);
 }
 
 .vod-player__fallback a,
@@ -515,6 +803,63 @@
   border: 1px solid #3a3a3a;
   background: transparent;
   color: #fff;
+}
+
+.vod-dialog__cookies-label {
+  display: block;
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.video-dialog__panel input[type="file"] {
+  display: block;
+  width: 100%;
+  margin-bottom: 4px;
+  color: #c8cdd2;
+}
+
+.vod-dialog__hint.is-ok {
+  color: #9dcea8;
+}
+
+@media (max-width: 900px) {
+  .vod-watch__panes {
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .vod-watch__video {
+    flex: 0 0 auto;
+    width: 100%;
+    height: auto;
+    max-height: none;
+  }
+
+  .vod-watch__media {
+    flex: 0 0 auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .vod-watch__notes {
+    overflow: visible;
+  }
+
+  .vod-watch__gutter {
+    flex-basis: 10px;
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid #1c1c1c;
+    border-bottom: 1px solid #1c1c1c;
+    cursor: row-resize;
+  }
+
+  .vod-watch__gutter::after {
+    width: 40px;
+    height: 3px;
+  }
 }
 
 @media (max-width: 720px) {

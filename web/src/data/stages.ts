@@ -13,6 +13,7 @@ export const LEGAL_STAGES: readonly LegalStage[] = [
   { id: "smashville", name: "Smashville", shortName: "SV" },
   { id: "kalos-pokemon-league", name: "Kalos Pokémon League", shortName: "Kalos" },
   { id: "pokemon-stadium-2", name: "Pokémon Stadium 2", shortName: "PS2" },
+  { id: "hollow-bastion", name: "Hollow Bastion", shortName: "HB" },
 ];
 
 export const LEGAL_STAGE_IDS = LEGAL_STAGES.map((stage) => stage.id);

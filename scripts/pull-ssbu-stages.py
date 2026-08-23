@@ -2,7 +2,7 @@
 """Download SSBU legal-stage screenshots from SmashWiki into web/public/stages/.
 
 Source pages: Battlefield, Final Destination, Small Battlefield, Town and City,
-Smashville, Kalos Pokémon League, Pokémon Stadium 2 (SSBU).
+Smashville, Kalos Pokémon League, Pokémon Stadium 2, Hollow Bastion (SSBU).
 Re-run: python3 scripts/pull-ssbu-stages.py
 """
 
@@ -30,6 +30,7 @@ WIKI_FILES: dict[str, str] = {
     "smashville": "SSBU-Smashville.png",
     "kalos-pokemon-league": "SSBU-Kalos Pokémon League.png",
     "pokemon-stadium-2": "SSBU-Pokémon Stadium 2.png",
+    "hollow-bastion": "SSBU-Hollow Bastion.jpg",
 }
 
 

@@ -1,29 +1,108 @@
 #!/usr/bin/env node
-// Local media store for Smash Grind notes (images + uploaded VODs).
+// Local media + notes store for Smash Grind.
 //
 // POST   /api/media          raw body + X-Filename; returns { id, url, mime, name, size }
 // GET    /api/media/:id      file bytes (Range supported for video seeking)
 // DELETE /api/media/:id      remove an uploaded file
+// GET    /api/store          all fighter documents under data/notes/
+// PUT    /api/store          bulk write { documents: { id: doc } }
+// GET    /api/store/:id      one fighter document
+// PUT    /api/store/:id      write one fighter document
+// DELETE /api/store/:id      remove a fighter document
+// GET    /api/startgg/schedule  upcoming + recent events (?refresh=1 bypasses cache)
+// PUT    /api/startgg/dismissed  persist hidden recent-event ids { ids: string[] }
+// GET    /api/catalog/matchup   Smasharchives + YouTube + start.gg VODs
+//                               (?q=player or search, ?refresh=1)
+// GET    /api/stats/lab                 practice inbox / per-main drills / routines
+// PUT    /api/stats/lab                 save practice lab JSON
+// GET    /api/stats/character-winrates  personal Ultimate winrate vs characters
+// GET    /api/stats/player-winrates     personal Ultimate winrate vs players
+// GET    /api/stats/players/:id         H2H set history vs one player
+// PUT    /api/stats/players/:id/pin     { pinned: boolean }
+// GET    /api/stats/sync        current start.gg stats sync status
+// POST   /api/stats/sync        start a background sync { refresh?: boolean, deep?: boolean }
+// GET    /api/stats/cache       opponent-history coverage + persisted job
 // GET    /api/health
 //
+// Files live under data/media/{kind}/{ab}/{id}{ext}; notes under data/notes/{id}.json.
 // Env: SMASH_GRIND_MEDIA_HOST (127.0.0.1), SMASH_GRIND_MEDIA_PORT (5191),
-//      SMASH_GRIND_MEDIA_DIR (defaults to <repo>/data/media)
+//      SMASH_GRIND_DATA_DIR / SMASH_GRIND_MEDIA_DIR / SMASH_GRIND_NOTES_DIR,
+//      STARTGG_API_TOKEN or STARTGG_API_KEY / SMASH_GRIND_STARTGG_USER
+//      (schedule rail; $ROOT/.env, else ../norcal-smash-pr-maker/.env)
 import http from "node:http";
 import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
-import { fileURLToPath } from "node:url";
+import {
+  DATA_DIR,
+  MEDIA_DIR,
+  NOTES_DIR,
+  SAFE_STORE_ID,
+  deleteMedia,
+  deleteNoteDoc,
+  ensureLayout,
+  extFor,
+  findMedia,
+  kindFromMime,
+  listNoteDocs,
+  mediaDest,
+  migrateLegacyMedia,
+  readMeta,
+  readNoteDoc,
+  writeMeta,
+  writeNoteDoc,
+} from "./localstore.mjs";
+import { CatalogError, fetchMatchup } from "./smasharchives.mjs";
+import { fetchSchedule, StartggError, writeDismissedIds } from "./startgg.mjs";
+import { handleStatsRequest } from "./stats/api.mjs";
+import { resumeBackgroundJobs } from "./stats/sync.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOST = process.env.SMASH_GRIND_MEDIA_HOST || "127.0.0.1";
 const PORT = Number(process.env.SMASH_GRIND_MEDIA_PORT || 5191);
-const MEDIA_DIR = process.env.SMASH_GRIND_MEDIA_DIR || path.join(ROOT, "data", "media");
 const MAX_BYTES = Number(process.env.SMASH_GRIND_MEDIA_MAX_BYTES || 8 * 1024 * 1024 * 1024);
+const COACH_PORT = Number(process.env.SMASH_GRIND_COACH_PORT || 5195);
 
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"]);
 const VIDEO_EXT = new Set([".mp4", ".webm", ".mov", ".m4v", ".mkv", ".ogv"]);
 
-fs.mkdirSync(MEDIA_DIR, { recursive: true });
+/** Debounced coach reindex after note saves (does not block the response). */
+const reindexTimers = new Map();
+function scheduleCoachReindex(storeId) {
+  if (!storeId || !SAFE_STORE_ID.test(storeId)) return;
+  const prev = reindexTimers.get(storeId);
+  if (prev) clearTimeout(prev);
+  reindexTimers.set(
+    storeId,
+    setTimeout(() => {
+      reindexTimers.delete(storeId);
+      const body = JSON.stringify({ store_id: storeId });
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: COACH_PORT,
+          path: "/api/coach/reindex",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body),
+          },
+          timeout: 5000,
+        },
+        (res) => {
+          res.resume();
+        },
+      );
+      req.on("error", () => {});
+      req.write(body);
+      req.end();
+    }, 800),
+  );
+}
+
+ensureLayout();
+const migrated = migrateLegacyMedia();
+if (migrated) {
+  console.log(`Migrated ${migrated} legacy media file(s) into data/media/{kind}/{shard}/`);
+}
 
 function json(res, status, body) {
   const payload = JSON.stringify(body);
@@ -35,13 +114,43 @@ function json(res, status, body) {
   res.end(payload);
 }
 
+function readJsonBody(req, limit = 8 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        req.destroy();
+        const err = new Error("payload too large");
+        err.status = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8") || "{}";
+        resolve(JSON.parse(text));
+      } catch {
+        const err = new Error("invalid json");
+        err.status = 400;
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
 function sanitizeName(raw) {
-  const base = path.basename(String(raw || "upload")).replace(/[^\w.\- ()]+/g, "_");
-  return base.slice(0, 180) || "upload";
+  const base = String(raw || "upload").replace(/\\/g, "/").split("/").pop() || "upload";
+  return base.replace(/[^\w.\- ()]+/g, "_").slice(0, 180) || "upload";
 }
 
 function extOf(name) {
-  return path.extname(name).toLowerCase();
+  const idx = name.lastIndexOf(".");
+  return idx >= 0 ? name.slice(idx).toLowerCase() : "";
 }
 
 function isAllowed(mime, name) {
@@ -71,17 +180,9 @@ function resolveMime(mime, name) {
   return map[ext] || mime || "application/octet-stream";
 }
 
-function readMeta(id) {
-  const metaPath = path.join(MEDIA_DIR, `${id}.json`);
-  try {
-    return JSON.parse(fs.readFileSync(metaPath, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 function sendFile(req, res, filePath, mime) {
   const stat = fs.statSync(filePath);
+  const isHead = req.method === "HEAD";
   const range = req.headers.range;
   if (range) {
     const match = /bytes=(\d*)-(\d*)/.exec(range);
@@ -105,6 +206,10 @@ function sendFile(req, res, filePath, mime) {
       "Content-Type": mime,
       "Cache-Control": "public, max-age=31536000, immutable",
     });
+    if (isHead) {
+      res.end();
+      return;
+    }
     fs.createReadStream(filePath, { start, end: safeEnd }).pipe(res);
     return;
   }
@@ -114,6 +219,10 @@ function sendFile(req, res, filePath, mime) {
     "Accept-Ranges": "bytes",
     "Cache-Control": "public, max-age=31536000, immutable",
   });
+  if (isHead) {
+    res.end();
+    return;
+  }
   fs.createReadStream(filePath).pipe(res);
 }
 
@@ -126,8 +235,10 @@ function handleUpload(req, res) {
   }
 
   const id = crypto.randomUUID().replaceAll("-", "");
-  const dest = path.join(MEDIA_DIR, id);
-  const ws = fs.createWriteStream(dest);
+  const kind = kindFromMime(mime, name);
+  const ext = extFor(name, mime);
+  const dest = mediaDest(id, kind, ext);
+  const ws = fs.createWriteStream(dest.file);
   let size = 0;
   let limited = false;
 
@@ -137,13 +248,13 @@ function handleUpload(req, res) {
       limited = true;
       req.destroy();
       ws.destroy();
-      fs.unlink(dest, () => {});
+      fs.unlink(dest.file, () => {});
     }
   });
   req.pipe(ws);
   req.on("error", () => {
     ws.destroy();
-    fs.unlink(dest, () => {});
+    fs.unlink(dest.file, () => {});
   });
   ws.on("error", () => {
     if (!res.headersSent) json(res, 500, { error: "failed to write file" });
@@ -153,8 +264,16 @@ function handleUpload(req, res) {
       json(res, 413, { error: "file too large" });
       return;
     }
-    fs.writeFileSync(path.join(MEDIA_DIR, `${id}.json`), JSON.stringify({ name, mime, size }));
-    json(res, 201, { id, url: `/api/media/${id}`, mime, name, size });
+    writeMeta(id, dest.file, {
+      id,
+      kind,
+      name,
+      mime,
+      size,
+      rel: dest.file.slice(MEDIA_DIR.length + 1),
+      createdAt: new Date().toISOString(),
+    });
+    json(res, 201, { id, url: `/api/media/${id}`, mime, name, size, kind });
   });
 }
 
@@ -163,8 +282,107 @@ const server = http.createServer((req, res) => {
   const route = url.pathname.replace(/\/+$/, "") || "/";
 
   if (req.method === "GET" && (route === "/api/health" || route === "/health")) {
-    json(res, 200, { ok: true, mediaDir: MEDIA_DIR });
+    json(res, 200, { ok: true, dataDir: DATA_DIR, mediaDir: MEDIA_DIR, notesDir: NOTES_DIR });
     return;
+  }
+
+  if (
+    handleStatsRequest(req, url, (status, body) => json(res, status, body), readJsonBody)
+  ) {
+    return;
+  }
+
+  if (req.method === "GET" && route === "/api/startgg/schedule") {
+    const refresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
+    fetchSchedule({ refresh })
+      .then((payload) => json(res, 200, payload))
+      .catch((err) => {
+        const status = err instanceof StartggError ? err.status : 502;
+        json(res, status, { error: err.message || "start.gg request failed" });
+      });
+    return;
+  }
+
+  if (req.method === "GET" && route === "/api/catalog/matchup") {
+    const main = String(url.searchParams.get("main") || "").trim().toLowerCase();
+    const vs = String(url.searchParams.get("vs") || "").trim().toLowerCase();
+    const refresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
+    const slugOk = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+    if (!slugOk.test(main) || !slugOk.test(vs)) {
+      json(res, 400, { error: "main and vs must be fighter slugs" });
+      return;
+    }
+    const query = String(url.searchParams.get("q") || url.searchParams.get("query") || "").trim();
+    fetchMatchup({ main, vs, query, refresh })
+      .then((payload) => json(res, 200, payload))
+      .catch((err) => {
+        const status = err instanceof CatalogError ? err.status : 502;
+        json(res, status, { error: err.message || "catalog request failed" });
+      });
+    return;
+  }
+
+  if (req.method === "PUT" && route === "/api/startgg/dismissed") {
+    readJsonBody(req)
+      .then((body) => json(res, 200, { ok: true, dismissed: writeDismissedIds(body?.ids) }))
+      .catch((err) => json(res, err.status || 400, { error: err.message || "invalid json" }));
+    return;
+  }
+
+  if (req.method === "GET" && route === "/api/store") {
+    json(res, 200, { documents: listNoteDocs() });
+    return;
+  }
+
+  if (req.method === "PUT" && route === "/api/store") {
+    readJsonBody(req)
+      .then((body) => {
+        const incoming = body?.documents;
+        if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
+          json(res, 400, { error: "expected { documents: { id: doc } }" });
+          return;
+        }
+        const documents = {};
+        for (const [id, raw] of Object.entries(incoming)) {
+          documents[id] = writeNoteDoc(id, raw);
+          scheduleCoachReindex(id);
+        }
+        json(res, 200, { ok: true, documents });
+      })
+      .catch((err) => json(res, err.status || 400, { error: err.message || "invalid json" }));
+    return;
+  }
+
+  const storeId = /^\/api\/store\/([a-z0-9][a-z0-9_-]{0,79})$/.exec(route);
+  if (storeId) {
+    const id = storeId[1];
+    if (!SAFE_STORE_ID.test(id)) {
+      json(res, 400, { error: "invalid store id" });
+      return;
+    }
+    if (req.method === "GET") {
+      const doc = readNoteDoc(id);
+      if (!doc) {
+        json(res, 404, { error: "not found" });
+        return;
+      }
+      json(res, 200, doc);
+      return;
+    }
+    if (req.method === "PUT") {
+      readJsonBody(req)
+        .then((body) => {
+          const doc = writeNoteDoc(id, body);
+          scheduleCoachReindex(id);
+          json(res, 200, doc);
+        })
+        .catch((err) => json(res, err.status || 400, { error: err.message || "invalid json" }));
+      return;
+    }
+    if (req.method === "DELETE") {
+      json(res, 200, { ok: true, deleted: deleteNoteDoc(id) });
+      return;
+    }
   }
 
   if (req.method === "POST" && route === "/api/media") {
@@ -175,27 +393,23 @@ const server = http.createServer((req, res) => {
   const mediaId = /^\/api\/media\/([a-f0-9]+)$/.exec(route);
   if (req.method === "DELETE" && mediaId) {
     const id = mediaId[1];
-    const filePath = path.join(MEDIA_DIR, id);
-    const metaPath = path.join(MEDIA_DIR, `${id}.json`);
-    if (!fs.existsSync(filePath) && !fs.existsSync(metaPath)) {
+    if (!deleteMedia(id) && !findMedia(id)) {
       json(res, 404, { error: "not found" });
       return;
     }
-    fs.unlink(filePath, () => {});
-    fs.unlink(metaPath, () => {});
     json(res, 200, { ok: true, deleted: true });
     return;
   }
 
-  if (req.method === "GET" && mediaId) {
+  if ((req.method === "GET" || req.method === "HEAD") && mediaId) {
     const id = mediaId[1];
-    const filePath = path.join(MEDIA_DIR, id);
-    if (!fs.existsSync(filePath)) {
+    const found = findMedia(id);
+    if (!found) {
       json(res, 404, { error: "not found" });
       return;
     }
-    const meta = readMeta(id);
-    sendFile(req, res, filePath, meta?.mime || "application/octet-stream");
+    const meta = readMeta(id, found.file);
+    sendFile(req, res, found.file, meta?.mime || "application/octet-stream");
     return;
   }
 
@@ -203,5 +417,12 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Smash Grind media on http://${HOST}:${PORT}/  dir=${MEDIA_DIR}`);
+  console.log(`Smash Grind media on http://${HOST}:${PORT}/  dir=${MEDIA_DIR} notes=${NOTES_DIR}`);
+  setTimeout(() => {
+    try {
+      resumeBackgroundJobs();
+    } catch (err) {
+      console.warn(`[stats] resume failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }, 1500);
 });
