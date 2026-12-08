@@ -583,6 +583,73 @@ def _render_inline(node: Tag) -> str:
     return "".join(parts)
 
 
+def _cell_text(cell: Tag) -> str:
+    """Text of one table cell, with paragraphs and line breaks kept apart."""
+    chunks: list[str] = []
+    for child in cell.children:
+        if isinstance(child, NavigableString):
+            text = str(child).replace("\xa0", " ").strip()
+            if text:
+                chunks.append(text)
+            continue
+        if not isinstance(child, Tag):
+            continue
+        if child.name in {"ul", "ol"}:
+            rendered = _render_list(child)
+            if rendered:
+                chunks.append(rendered)
+            continue
+        if child.name == "br":
+            continue
+        text = _render_inline(child).replace("\xa0", " ").strip()
+        if text:
+            chunks.append(text)
+    lines: list[str] = []
+    for chunk in chunks:
+        for line in chunk.split("\n"):
+            cleaned = " ".join(line.split())
+            if cleaned:
+                lines.append(cleaned)
+    return "\n".join(lines)
+
+
+def _render_table(node: Tag) -> str:
+    """One bullet per row, with the header repeated as a label on each cell.
+
+    Discord has no table layout, so `Percent | Route | DI` was being glued into
+    a single line. A row reads as its own bullet instead.
+    """
+    parsed: list[tuple[bool, list[str]]] = []
+    for tr in node.find_all("tr"):
+        if not isinstance(tr, Tag):
+            continue
+        cells = [_cell_text(cell) for cell in tr.find_all(["th", "td"], recursive=False)]
+        if not any(cells):
+            continue
+        header = all(cell.name == "th" for cell in tr.find_all(["th", "td"], recursive=False))
+        parsed.append((header, cells))
+    if not parsed:
+        return ""
+    headers = parsed[0][1] if parsed[0][0] else []
+    body = parsed[1:] if headers else parsed
+    blocks: list[str] = []
+    for _header, cells in body:
+        fields: list[str] = []
+        for index, value in enumerate(cells):
+            if not value:
+                continue
+            label = headers[index] if index < len(headers) else ""
+            fields.append(f"**{label}:** {value}" if label else value)
+        if not fields:
+            continue
+        first, *rest = fields
+        row = [f"- {first}"]
+        for field in rest:
+            row.extend(f"  {line}" for line in field.split("\n"))
+        blocks.append("\n".join(row))
+    return "\n\n".join(blocks)
+
+
 def _render_list(node: Tag) -> str:
     ordered = node.name == "ol"
     lines: list[str] = []
@@ -767,6 +834,11 @@ def _walk_block(node: Tag, blocks: list[dict]) -> None:
         return
     if name in {"ul", "ol"}:
         _push_text(blocks, _render_list(node))
+        return
+    if name == "table":
+        rendered = _render_table(node)
+        if rendered:
+            _push_text(blocks, rendered)
         return
     if name == "pre":
         code = node.get_text().strip("\n")

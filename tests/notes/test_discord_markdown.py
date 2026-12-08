@@ -211,6 +211,28 @@ def test_framedata_card_keeps_the_hitbox_gif_with_the_stats(monkeypatch, tmp_pat
     assert blocks[1]["text"].startswith("**Roy Forward Air**\n\nStartup: 10")
 
 
+def test_combo_table_becomes_one_bullet_per_row():
+    html = (
+        "<table><tr><th><p>Percent</p></th><th><p>Route</p></th><th><p>DI</p></th><th><p>Notes</p></th></tr>"
+        "<tr><td><p>0 -</p></td><td><p>Dthrow → fair</p></td>"
+        "<td><p>Seems to work on all DI's</p></td><td><p></p></td></tr>"
+        "<tr><td><p>0 -</p></td><td><p>Dthrow → nair</p></td>"
+        "<td><p>Hits all DI's</p></td><td><p>Follow with a jab</p></td></tr>"
+        "</table>"
+    )
+    blocks = html_to_discord_blocks(html)
+    assert blocks[0]["text"] == (
+        "- **Percent:** 0 -\n"
+        "  **Route:** Dthrow → fair\n"
+        "  **DI:** Seems to work on all DI's\n"
+        "\n"
+        "- **Percent:** 0 -\n"
+        "  **Route:** Dthrow → nair\n"
+        "  **DI:** Hits all DI's\n"
+        "  **Notes:** Follow with a jab"
+    )
+
+
 def test_split_keeps_paragraphs_under_the_discord_cap():
     text = ("alpha " * 80).strip() + "\n\n" + ("beta " * 80).strip()
     parts = pack_discord_text(text, limit=200)
