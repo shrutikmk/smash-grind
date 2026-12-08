@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS tournaments (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL DEFAULT '',
   slug TEXT NOT NULL DEFAULT '',
-  start_at INTEGER NOT NULL DEFAULT 0
+  start_at INTEGER NOT NULL DEFAULT 0,
+  is_online INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -39,7 +40,8 @@ CREATE TABLE IF NOT EXISTS events (
   name TEXT NOT NULL DEFAULT '',
   videogame_id TEXT NOT NULL DEFAULT '',
   type INTEGER,
-  num_entrants INTEGER
+  num_entrants INTEGER,
+  is_online INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sets (
@@ -77,6 +79,7 @@ CREATE TABLE IF NOT EXISTS character_obs (
 
 CREATE INDEX IF NOT EXISTS idx_sets_opp ON sets(opp_player_id);
 CREATE INDEX IF NOT EXISTS idx_sets_event ON sets(event_id);
+CREATE INDEX IF NOT EXISTS idx_sets_tournament ON sets(tournament_id);
 CREATE INDEX IF NOT EXISTS idx_obs_player ON character_obs(player_id, completed_at);
 CREATE INDEX IF NOT EXISTS idx_obs_event ON character_obs(player_id, event_id);
 
@@ -115,7 +118,12 @@ export function openStatsDb() {
   db = new DatabaseSync(STATS_DB_PATH);
   db.exec(SCHEMA);
   ensureColumn(db, "players", "pinned_at", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "players", "characters_set", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "players", "history_pages", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "tournaments", "is_online", "INTEGER");
+  ensureColumn(db, "tournaments", "image_url", "TEXT");
+  ensureColumn(db, "events", "is_online", "INTEGER");
+  ensureColumn(db, "events", "placement", "INTEGER");
   db.exec(`
     CREATE TABLE IF NOT EXISTS player_coverage (
       player_id TEXT PRIMARY KEY,
@@ -134,6 +142,19 @@ export function openStatsDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_coverage_complete ON player_coverage(complete);
     CREATE INDEX IF NOT EXISTS idx_fetch_player ON set_fetch_cache(player_id);
+    CREATE INDEX IF NOT EXISTS idx_sets_tournament ON sets(tournament_id);
+    CREATE TABLE IF NOT EXISTS player_alts (
+      alt_id TEXT PRIMARY KEY,
+      primary_id TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_player_alts_primary ON player_alts(primary_id);
+    CREATE TABLE IF NOT EXISTS player_characters (
+      player_id TEXT NOT NULL,
+      character_slug TEXT NOT NULL,
+      character_name TEXT NOT NULL DEFAULT '',
+      position INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (player_id, character_slug)
+    );
   `);
   return db;
 }
@@ -147,6 +168,16 @@ export function setMeta(key, value) {
   openStatsDb()
     .prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .run(key, String(value));
+}
+
+export function setsPresent(ids) {
+  const unique = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
+  if (!unique.length) return new Set();
+  const placeholders = unique.map(() => "?").join(", ");
+  const rows = openStatsDb()
+    .prepare(`SELECT id FROM sets WHERE id IN (${placeholders})`)
+    .all(...unique);
+  return new Set(rows.map((row) => String(row.id)));
 }
 
 export function upsertPlayer(player) {
@@ -179,29 +210,129 @@ export function playerHistorySyncedAt(playerId) {
   return row ? Number(row.history_synced_at) || 0 : 0;
 }
 
+export function onlineInt(value) {
+  if (value === true || value === 1 || value === "1" || value === 1n) return 1;
+  if (value === false || value === 0 || value === "0" || value === 0n) return 0;
+  return null;
+}
+
+export function venueOf(row) {
+  const flag = onlineInt(row?.event_is_online ?? row?.is_online ?? row?.tournament_is_online);
+  if (flag === 1) return "online";
+  if (flag === 0) return "offline";
+  return "unknown";
+}
+
 export function upsertTournament(row) {
+  const isOnline = onlineInt(row.isOnline);
   openStatsDb()
     .prepare(
-      `INSERT INTO tournaments(id, name, slug, start_at) VALUES(?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET name = excluded.name, slug = excluded.slug, start_at = excluded.start_at`,
+      `INSERT INTO tournaments(id, name, slug, start_at, is_online) VALUES(?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         slug = excluded.slug,
+         start_at = excluded.start_at,
+         is_online = COALESCE(excluded.is_online, tournaments.is_online)`,
     )
-    .run(row.id, row.name || "", row.slug || "", row.startAt || 0);
+    .run(row.id, row.name || "", row.slug || "", row.startAt || 0, isOnline);
 }
 
 export function upsertEvent(row) {
+  const isOnline = onlineInt(row.isOnline);
   openStatsDb()
     .prepare(
-      `INSERT INTO events(id, tournament_id, name, videogame_id, type, num_entrants)
-       VALUES(?, ?, ?, ?, ?, ?)
+      `INSERT INTO events(id, tournament_id, name, videogame_id, type, num_entrants, is_online)
+       VALUES(?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          tournament_id = excluded.tournament_id,
          name = excluded.name,
          videogame_id = excluded.videogame_id,
          type = excluded.type,
-         num_entrants = excluded.num_entrants`,
+         num_entrants = excluded.num_entrants,
+         is_online = COALESCE(excluded.is_online, events.is_online)`,
     )
-    .run(row.id, row.tournamentId, row.name || "", row.videogameId || "", row.type ?? null, row.numEntrants ?? null);
+    .run(
+      row.id,
+      row.tournamentId,
+      row.name || "",
+      row.videogameId || "",
+      row.type ?? null,
+      row.numEntrants ?? null,
+      isOnline,
+    );
 }
+
+export function listTournamentsMissingOnline() {
+  return openStatsDb()
+    .prepare("SELECT id, slug, name FROM tournaments WHERE is_online IS NULL")
+    .all();
+}
+
+export function listEventsMissingOnline() {
+  return openStatsDb()
+    .prepare("SELECT id, name, tournament_id FROM events WHERE is_online IS NULL")
+    .all();
+}
+
+export function setTournamentOnline(id, isOnline) {
+  const flag = onlineInt(isOnline);
+  if (flag == null) return 0;
+  const dbh = openStatsDb();
+  const result = dbh.prepare("UPDATE tournaments SET is_online = ? WHERE id = ?").run(flag, id);
+  dbh.prepare("UPDATE events SET is_online = COALESCE(is_online, ?) WHERE tournament_id = ?").run(flag, id);
+  return Number(result.changes) || 0;
+}
+
+export function setEventOnline(id, isOnline) {
+  const flag = onlineInt(isOnline);
+  if (flag == null) return 0;
+  const result = openStatsDb().prepare("UPDATE events SET is_online = ? WHERE id = ?").run(flag, id);
+  return Number(result.changes) || 0;
+}
+
+export function saveEventStanding({ eventId, tournamentId, eventName, placement, numEntrants, imageUrl }) {
+  const dbh = openStatsDb();
+  const place = Number(placement);
+  const entrants = Number(numEntrants);
+  const placeVal = Number.isFinite(place) && place > 0 ? place : null;
+  const entrantsVal = Number.isFinite(entrants) && entrants > 0 ? entrants : null;
+  if (imageUrl && tournamentId) {
+    dbh.prepare("UPDATE tournaments SET image_url = ? WHERE id = ?").run(String(imageUrl), String(tournamentId));
+  }
+  if (!placeVal) return 0;
+  if (eventId) {
+    const byId = dbh
+      .prepare("UPDATE events SET placement = ?, num_entrants = COALESCE(?, num_entrants) WHERE id = ?")
+      .run(placeVal, entrantsVal, String(eventId));
+    if (Number(byId.changes) > 0) return Number(byId.changes);
+  }
+  if (tournamentId && eventName) {
+    const byName = dbh
+      .prepare(
+        "UPDATE events SET placement = ?, num_entrants = COALESCE(?, num_entrants) WHERE tournament_id = ? AND name = ?",
+      )
+      .run(placeVal, entrantsVal, String(tournamentId), String(eventName));
+    if (Number(byName.changes) > 0) return Number(byName.changes);
+  }
+  if (!tournamentId) return 0;
+  const events = dbh
+    .prepare(
+      `SELECT id FROM events
+       WHERE tournament_id = ?
+         AND (videogame_id = '1386' OR videogame_id = '')
+         AND IFNULL(type, 1) != 5`,
+    )
+    .all(String(tournamentId));
+  if (events.length !== 1) return 0;
+  const only = dbh
+    .prepare("UPDATE events SET placement = ?, num_entrants = COALESCE(?, num_entrants) WHERE id = ?")
+    .run(placeVal, entrantsVal, events[0].id);
+  return Number(only.changes) || 0;
+}
+
+const SET_VENUE_SELECT = `COALESCE(e.is_online, t.is_online) AS is_online,
+              e.is_online AS event_is_online,
+              t.is_online AS tournament_is_online`;
 
 export function upsertSet(row) {
   openStatsDb()
@@ -273,10 +404,13 @@ export function insertCharacterObs(row) {
 export function listSetsForWinrate() {
   return openStatsDb()
     .prepare(
-      `SELECT id, event_id, tournament_id, completed_at, dq, me_won, opp_player_id,
-              opp_character_slug, opp_character_name, opp_character_source
-       FROM sets
-       WHERE dq = 0 AND opp_player_id != ''`,
+      `SELECT s.id, s.event_id, s.tournament_id, s.completed_at, s.dq, s.me_won, s.opp_player_id,
+              s.opp_character_slug, s.opp_character_name, s.opp_character_source,
+              ${SET_VENUE_SELECT}
+       FROM sets s
+       LEFT JOIN events e ON e.id = s.event_id
+       LEFT JOIN tournaments t ON t.id = s.tournament_id
+       WHERE s.dq = 0 AND s.opp_player_id != ''`,
     )
     .all();
 }
@@ -458,14 +592,77 @@ export function updateSetOppCharacter(setId, slug, name, source) {
 
 export function listPlayers() {
   return openStatsDb()
-    .prepare("SELECT id, gamer_tag, prefix, user_slug, pinned_at FROM players")
+    .prepare("SELECT id, gamer_tag, prefix, user_slug, pinned_at, characters_set FROM players")
     .all();
 }
 
 export function getPlayer(playerId) {
   return openStatsDb()
-    .prepare("SELECT id, gamer_tag, prefix, user_slug, pinned_at FROM players WHERE id = ?")
+    .prepare("SELECT id, gamer_tag, prefix, user_slug, pinned_at, characters_set FROM players WHERE id = ?")
     .get(playerId);
+}
+
+export function listPlayerCharacters() {
+  return openStatsDb()
+    .prepare(
+      `SELECT player_id, character_slug, character_name, position
+       FROM player_characters
+       ORDER BY player_id ASC, position ASC`,
+    )
+    .all();
+}
+
+export function replacePlayerCharacters(playerId, characters) {
+  const dbh = openStatsDb();
+  const existing = dbh.prepare("SELECT id FROM players WHERE id = ?").get(playerId);
+  if (!existing) return false;
+  dbh.exec("BEGIN");
+  try {
+    writePlayerCharacters(dbh, playerId, characters);
+    dbh.prepare("UPDATE players SET characters_set = 1 WHERE id = ?").run(playerId);
+    dbh.exec("COMMIT");
+  } catch (err) {
+    dbh.exec("ROLLBACK");
+    throw err;
+  }
+  return true;
+}
+
+function writePlayerCharacters(dbh, playerId, characters) {
+  dbh.prepare("DELETE FROM player_characters WHERE player_id = ?").run(playerId);
+  const insert = dbh.prepare(
+    `INSERT INTO player_characters(player_id, character_slug, character_name, position)
+     VALUES(?, ?, ?, ?)`,
+  );
+  characters.forEach((row, index) => {
+    insert.run(playerId, row.slug, row.name || row.slug, index);
+  });
+}
+
+function absorbPlayerCharacters(dbh, root, alt) {
+  const flags = dbh.prepare("SELECT characters_set FROM players WHERE id = ?");
+  const rootSet = Number(flags.get(root)?.characters_set) === 1;
+  const altSet = Number(flags.get(alt)?.characters_set) === 1;
+  if (!rootSet && !altSet) {
+    dbh.prepare("DELETE FROM player_characters WHERE player_id = ?").run(alt);
+    return;
+  }
+  const select = dbh.prepare(
+    `SELECT character_slug, character_name, position
+     FROM player_characters WHERE player_id = ? ORDER BY position ASC`,
+  );
+  const merged = [];
+  const seen = new Set();
+  for (const row of [...(rootSet ? select.all(root) : []), ...(altSet ? select.all(alt) : [])]) {
+    const slug = String(row.character_slug || "");
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    merged.push({ slug, name: String(row.character_name || slug) });
+  }
+  dbh.prepare("DELETE FROM player_characters WHERE player_id = ?").run(alt);
+  writePlayerCharacters(dbh, root, merged);
+  dbh.prepare("UPDATE players SET characters_set = 1 WHERE id = ?").run(root);
+  dbh.prepare("UPDATE players SET characters_set = 0 WHERE id = ?").run(alt);
 }
 
 export function setPlayerPinned(playerId, pinned) {
@@ -476,20 +673,176 @@ export function setPlayerPinned(playerId, pinned) {
   return true;
 }
 
+export function listPlayerAlts() {
+  return openStatsDb().prepare("SELECT alt_id, primary_id FROM player_alts").all();
+}
+
+export function linkPlayerAlt(primaryId, altId) {
+  const dbh = openStatsDb();
+  const primary = String(primaryId || "");
+  const alt = String(altId || "");
+  const primaryRow = dbh.prepare("SELECT id, pinned_at FROM players WHERE id = ?").get(primary);
+  const altRow = dbh.prepare("SELECT id, pinned_at FROM players WHERE id = ?").get(alt);
+  if (!primaryRow || !altRow) return { ok: false, error: "player not found", status: 404 };
+  const parentOf = dbh.prepare("SELECT primary_id FROM player_alts WHERE alt_id = ?");
+  let root = primary;
+  const seen = new Set();
+  while (!seen.has(root)) {
+    seen.add(root);
+    const parent = parentOf.get(root);
+    if (!parent) break;
+    root = String(parent.primary_id);
+  }
+  if (!root || root === alt) return { ok: false, error: "that account is already part of this player", status: 400 };
+
+  dbh.exec("BEGIN");
+  try {
+    dbh.prepare("UPDATE player_alts SET primary_id = ? WHERE primary_id = ? AND alt_id != ?").run(root, alt, root);
+    dbh.prepare("DELETE FROM player_alts WHERE alt_id = ? OR alt_id = ?").run(alt, root);
+    dbh.prepare("INSERT INTO player_alts(alt_id, primary_id) VALUES(?, ?)").run(alt, root);
+    const pinned = dbh
+      .prepare(
+        `SELECT MAX(pinned_at) AS pinned_at FROM players
+         WHERE id = ? OR id IN (SELECT alt_id FROM player_alts WHERE primary_id = ?)`,
+      )
+      .get(root, root);
+    const pinnedAt = Number(pinned?.pinned_at) || 0;
+    if (pinnedAt) dbh.prepare("UPDATE players SET pinned_at = ? WHERE id = ?").run(pinnedAt, root);
+    dbh.prepare(
+      "UPDATE players SET pinned_at = 0 WHERE id IN (SELECT alt_id FROM player_alts WHERE primary_id = ?)",
+    ).run(root);
+    absorbPlayerCharacters(dbh, root, alt);
+    dbh.exec("COMMIT");
+  } catch (err) {
+    dbh.exec("ROLLBACK");
+    throw err;
+  }
+  return { ok: true, primaryId: root };
+}
+
+export function unlinkPlayerAlt(primaryId, altId) {
+  const dbh = openStatsDb();
+  const row = dbh.prepare("SELECT primary_id FROM player_alts WHERE alt_id = ?").get(String(altId));
+  if (!row || String(row.primary_id) !== String(primaryId)) return false;
+  dbh.prepare("DELETE FROM player_alts WHERE alt_id = ?").run(String(altId));
+  return true;
+}
+
+const SETS_VS_PLAYER_SQL = `SELECT s.id, s.completed_at, s.round_text, s.display_score, s.me_won,
+              s.me_character_slug, s.me_character_name,
+              s.opp_character_slug, s.opp_character_name, s.opp_character_source,
+              s.opp_player_id,
+              t.name AS tournament_name, t.slug AS tournament_slug, t.start_at,
+              ${SET_VENUE_SELECT}
+       FROM sets s
+       LEFT JOIN events e ON e.id = s.event_id
+       LEFT JOIN tournaments t ON t.id = s.tournament_id
+       WHERE s.dq = 0 AND s.opp_player_id`;
+
 export function listSetsVsPlayer(playerId) {
+  return listSetsVsPlayers([playerId]);
+}
+
+export function listSetsVsPlayers(playerIds) {
+  const ids = [...new Set((playerIds || []).map((id) => String(id || "")).filter(Boolean))];
+  if (!ids.length) return [];
+  const marks = ids.map(() => "?").join(", ");
+  return openStatsDb()
+    .prepare(`${SETS_VS_PLAYER_SQL} IN (${marks}) ORDER BY s.completed_at DESC, s.id DESC`)
+    .all(...ids);
+}
+
+function slugVariants(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  const out = [];
+  const add = (value) => {
+    if (value && !out.includes(value)) out.push(value);
+  };
+  add(s);
+  if (s.startsWith("tournament/")) add(s.slice("tournament/".length));
+  else add(`tournament/${s}`);
+  return out;
+}
+
+export function findTournament(id, slug) {
+  const dbh = openStatsDb();
+  const rawId = String(id || "").trim();
+  if (rawId) {
+    const byId = dbh.prepare("SELECT id, name, slug, start_at, is_online FROM tournaments WHERE id = ?").get(rawId);
+    if (byId) return byId;
+  }
+  for (const value of slugVariants(slug || rawId)) {
+    const bySlug = dbh.prepare("SELECT id, name, slug, start_at, is_online FROM tournaments WHERE slug = ?").get(value);
+    if (bySlug) return bySlug;
+  }
+  return null;
+}
+
+const TOURNAMENT_SET_SELECT = `SELECT s.id, s.completed_at, s.round_text, s.display_score, s.me_won,
+              s.me_character_slug, s.me_character_name,
+              s.opp_character_slug, s.opp_character_name, s.opp_character_source,
+              s.opp_player_id,
+              p.gamer_tag, p.prefix, p.user_slug,
+              e.name AS event_name, e.type AS event_type, e.videogame_id, e.num_entrants,
+              t.id AS tournament_row_id, t.name AS tournament_name, t.slug AS tournament_slug, t.start_at,
+              ${SET_VENUE_SELECT}
+       FROM sets s
+       LEFT JOIN events e ON e.id = s.event_id
+       LEFT JOIN tournaments t ON t.id = s.tournament_id
+       LEFT JOIN players p ON p.id = s.opp_player_id`;
+
+export function listSetsForTournament(id, slug) {
+  const dbh = openStatsDb();
+  const tourney = findTournament(id, slug);
+  const ids = [];
+  const addId = (value) => {
+    const text = String(value || "").trim();
+    if (text && !ids.includes(text)) ids.push(text);
+  };
+  addId(tourney?.id);
+  addId(id);
+  if (ids.length) {
+    const placeholders = ids.map(() => "?").join(", ");
+    return dbh
+      .prepare(
+        `${TOURNAMENT_SET_SELECT}
+         WHERE s.dq = 0 AND s.opp_player_id != '' AND s.tournament_id IN (${placeholders})
+         ORDER BY s.completed_at ASC, s.id ASC`,
+      )
+      .all(...ids);
+  }
+  const slugs = slugVariants(slug);
+  if (!slugs.length) return [];
+  const placeholders = slugs.map(() => "?").join(", ");
+  return dbh
+    .prepare(
+      `${TOURNAMENT_SET_SELECT}
+       WHERE s.dq = 0 AND s.opp_player_id != '' AND t.slug IN (${placeholders})
+       ORDER BY s.completed_at ASC, s.id ASC`,
+    )
+    .all(...slugs);
+}
+
+export function listActivitySets() {
   return openStatsDb()
     .prepare(
       `SELECT s.id, s.completed_at, s.round_text, s.display_score, s.me_won,
               s.me_character_slug, s.me_character_name,
-              s.opp_character_slug, s.opp_character_name, s.opp_character_source,
-              s.opp_player_id,
-              t.name AS tournament_name, t.slug AS tournament_slug, t.start_at
+              s.opp_character_slug, s.opp_character_name,
+              s.opp_player_id, s.event_id, s.tournament_id,
+              p.gamer_tag, p.prefix,
+              e.name AS event_name, e.num_entrants, e.placement,
+              t.name AS tournament_name, t.slug AS tournament_slug, t.start_at, t.image_url,
+              ${SET_VENUE_SELECT}
        FROM sets s
+       LEFT JOIN events e ON e.id = s.event_id
        LEFT JOIN tournaments t ON t.id = s.tournament_id
-       WHERE s.dq = 0 AND s.opp_player_id = ?
-       ORDER BY s.completed_at DESC, s.id DESC`,
+       LEFT JOIN players p ON p.id = s.opp_player_id
+       WHERE s.dq = 0 AND s.opp_player_id != ''
+       ORDER BY s.completed_at ASC, s.id ASC`,
     )
-    .all(playerId);
+    .all();
 }
 
 export function listSetsWithOpponents() {
@@ -500,8 +853,10 @@ export function listSetsWithOpponents() {
               s.opp_character_slug, s.opp_character_name, s.opp_character_source,
               s.opp_player_id,
               p.gamer_tag, p.prefix, p.user_slug,
-              t.name AS tournament_name, t.slug AS tournament_slug, t.start_at
+              t.name AS tournament_name, t.slug AS tournament_slug, t.start_at,
+              ${SET_VENUE_SELECT}
        FROM sets s
+       LEFT JOIN events e ON e.id = s.event_id
        LEFT JOIN tournaments t ON t.id = s.tournament_id
        LEFT JOIN players p ON p.id = s.opp_player_id
        WHERE s.dq = 0 AND s.opp_player_id != ''

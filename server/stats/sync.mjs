@@ -2,6 +2,7 @@ import { characterFromName, foldName } from "./characters.mjs";
 import {
   clearInferredCharacters,
   coverageSummary,
+  getMeta,
   getPlayer,
   getPlayerCoverage,
   inferSetsForOpponent,
@@ -15,20 +16,27 @@ import {
   readJob,
   recordFetchedSets,
   setMeta,
+  setsPresent,
   statsSummary,
   updateSetOppCharacter,
+  listEventsMissingOnline,
+  listTournamentsMissingOnline,
+  setEventOnline,
+  setTournamentOnline,
   upsertEvent,
   upsertPlayer,
   upsertPlayerCoverage,
   upsertSet,
   upsertTournament,
 } from "./db.mjs";
-import { fetchConfiguredPlayer, gql, StartggError } from "../startgg.mjs";
+import { splitSides } from "./catchup.mjs";
+import { fetchConfiguredPlayer, fetchConfiguredPlayers, gql, StartggError } from "../startgg.mjs";
 
 const ULTIMATE_ID = "1386";
 const PAGE_SIZE = 20;
 const OPP_PAGE_SIZE = 20;
-const MAX_SET_PAGES = 400;
+const MAX_SET_PAGES = 2000;
+const CATCHUP_INTERVAL_MS = 10 * 60 * 1000;
 const MAX_OPP_PAGES = 500;
 const WINDOW_SEC = 120 * 24 * 60 * 60;
 const MIN_GQL_GAP_MS = 850;
@@ -52,8 +60,9 @@ query PlayerSets($id: ID!, $page: Int!, $perPage: Int!) {
           name
           type
           numEntrants
+          isOnline
           videogame { id }
-          tournament { id name slug startAt }
+          tournament { id name slug startAt isOnline }
         }
         slots {
           entrant {
@@ -116,8 +125,9 @@ query PlayerSets($id: ID!, $page: Int!, $perPage: Int!) {
           name
           type
           numEntrants
+          isOnline
           videogame { id }
-          tournament { id name slug startAt }
+          tournament { id name slug startAt isOnline }
         }
         slots {
           entrant {
@@ -157,6 +167,8 @@ export const syncState = {
   currentPage: 0,
   currentTotalPages: 0,
   cache: { complete: 0, pending: 0, pages: 0 },
+  venueBackfill: "idle",
+  venueClassified: 0,
 };
 
 function snapshot() {
@@ -292,13 +304,30 @@ function recordObs(playerId, character, eventId, tournamentId, completedAt, sour
   });
 }
 
-function storeMappedSet(node, mePlayerId) {
+function meIdSet(mePlayerIds) {
+  if (mePlayerIds instanceof Set) return new Set([...mePlayerIds].map(asId).filter(Boolean));
+  return new Set([asId(mePlayerIds)].filter(Boolean));
+}
+
+function notableSetId(node, meIds) {
+  if (!isSinglesUltimate(node)) return "";
+  const slots = (node.slots || []).filter((slot) => slot?.entrant);
+  const players = slots.map(participantPlayer);
+  if (players.some((player) => !player)) return "";
+  const { me, opp } = splitSides(players, meIds);
+  if (!me || !opp) return "";
+  if (!asId(node.winnerId)) return "";
+  const event = node.event;
+  if (!asId(event?.id) || !asId(event?.tournament?.id)) return "";
+  return asId(node.id);
+}
+
+function storeMappedSet(node, mePlayerIds) {
   if (!isSinglesUltimate(node)) return false;
   const slots = (node.slots || []).filter((slot) => slot?.entrant);
   const players = slots.map(participantPlayer);
   if (players.some((p) => !p)) return false;
-  const me = players.find((p) => p.id === mePlayerId);
-  const opp = players.find((p) => p.id !== mePlayerId);
+  const { me, opp } = splitSides(players, meIdSet(mePlayerIds));
   if (!me || !opp) return false;
   const winnerId = asId(node.winnerId);
   if (!winnerId) return false;
@@ -315,6 +344,7 @@ function storeMappedSet(node, mePlayerId) {
     name: String(tournament?.name || "").trim(),
     slug: String(tournament?.slug || "").trim(),
     startAt: Number(tournament?.startAt) || 0,
+    isOnline: tournament?.isOnline,
   });
   upsertEvent({
     id: eventId,
@@ -323,6 +353,7 @@ function storeMappedSet(node, mePlayerId) {
     videogameId: asId(event?.videogame?.id),
     type: Number.isFinite(Number(event?.type)) ? Number(event.type) : null,
     numEntrants: Number.isFinite(Number(event?.numEntrants)) ? Number(event.numEntrants) : null,
+    isOnline: event?.isOnline ?? tournament?.isOnline,
   });
 
   const dq = isDq(node);
@@ -393,6 +424,259 @@ async function fetchPlayerSetPages(playerId, { startPage = 1, maxPages, onPage, 
     page += 1;
   }
   return { pages: page - 1, stored, totalPages };
+}
+
+const TOURNAMENT_SETS_QUERY = `
+query TournamentPlayerSets($id: ID, $slug: String, $userId: ID!) {
+  tournament(id: $id, slug: $slug) {
+    id
+    name
+    slug
+    startAt
+    isOnline
+    events {
+      id
+      name
+      type
+      numEntrants
+      isOnline
+      videogame { id }
+      userEntrant(userId: $userId) {
+        id
+        paginatedSets(page: 1, perPage: 40) {
+          pageInfo { totalPages total }
+          nodes {
+            id
+            completedAt
+            displayScore
+            fullRoundText
+            winnerId
+            slots {
+              entrant {
+                id
+                name
+                participants {
+                  gamerTag
+                  prefix
+                  player { id gamerTag prefix }
+                  user { slug }
+                }
+              }
+            }
+            games {
+              selections {
+                character { id name }
+                entrant { id }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
+const EVENT_ENTRANT_SETS_QUERY = `
+query EventEntrantSets($eventId: ID!, $userId: ID!, $page: Int!) {
+  event(id: $eventId) {
+    id
+    name
+    type
+    numEntrants
+    isOnline
+    videogame { id }
+    tournament { id name slug startAt isOnline }
+    userEntrant(userId: $userId) {
+      paginatedSets(page: $page, perPage: 40) {
+        pageInfo { totalPages total }
+        nodes {
+          id
+          completedAt
+          displayScore
+          fullRoundText
+          winnerId
+          slots {
+            entrant {
+              id
+              name
+              participants {
+                gamerTag
+                prefix
+                player { id gamerTag prefix }
+                user { slug }
+              }
+            }
+          }
+          games {
+            selections {
+              character { id name }
+              entrant { id }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
+function tournamentLookup(id, slug) {
+  const rawSlug = String(slug || "").trim();
+  const rawId = String(id || "").trim();
+  const slugVal = rawSlug
+    ? rawSlug.startsWith("tournament/")
+      ? rawSlug
+      : `tournament/${rawSlug}`
+    : "";
+  return { id: slugVal ? null : rawId || null, slug: slugVal || null };
+}
+
+function tournamentMatchKeys(id, slug) {
+  const keys = new Set();
+  const add = (value) => {
+    const text = String(value || "").trim();
+    if (text) keys.add(text);
+  };
+  add(id);
+  add(slug);
+  const s = String(slug || "").trim();
+  if (s.startsWith("tournament/")) add(s.slice("tournament/".length));
+  else if (s) add(`tournament/${s}`);
+  return keys;
+}
+
+function nodeMatchesTournament(node, keys) {
+  const tournament = node?.event?.tournament;
+  if (!tournament || !keys.size) return false;
+  return keys.has(asId(tournament.id)) || keys.has(String(tournament.slug || "").trim());
+}
+
+function eventWithTournament(event, tournament) {
+  return {
+    ...event,
+    tournament: tournament || event?.tournament || null,
+  };
+}
+
+function ingestNodes(nodes, mePlayerId, event) {
+  let stored = 0;
+  for (const node of nodes || []) {
+    const wrapped = event ? { ...node, event } : node;
+    if (storeMappedSet(wrapped, mePlayerId)) stored += 1;
+  }
+  return stored;
+}
+
+async function scrapeViaTournamentQuery(me, id, slug) {
+  const lookup = tournamentLookup(id, slug);
+  if (!lookup.id && !lookup.slug) return 0;
+  const data = await gql(
+    TOURNAMENT_SETS_QUERY,
+    {
+      id: lookup.id,
+      slug: lookup.slug,
+      userId: me.userId,
+    },
+    { timeoutMs: 45_000 },
+  );
+  const tournament = data?.tournament;
+  if (!tournament) return 0;
+
+  const dbh = openStatsDb();
+  dbh.exec("BEGIN");
+  let stored = 0;
+  try {
+    for (const event of tournament.events || []) {
+      const block = event?.userEntrant?.paginatedSets;
+      stored += ingestNodes(block?.nodes, me.playerId, eventWithTournament(event, tournament));
+    }
+    dbh.exec("COMMIT");
+  } catch (err) {
+    dbh.exec("ROLLBACK");
+    throw err;
+  }
+
+  for (const event of tournament.events || []) {
+    const totalPages = Number(event?.userEntrant?.paginatedSets?.pageInfo?.totalPages) || 1;
+    for (let page = 2; page <= totalPages && page <= 6; page += 1) {
+      const extra = await gql(
+        EVENT_ENTRANT_SETS_QUERY,
+        {
+          eventId: asId(event.id),
+          userId: me.userId,
+          page,
+        },
+        { timeoutMs: 45_000 },
+      );
+      const nodeEvent = extra?.event;
+      const nodes = nodeEvent?.userEntrant?.paginatedSets?.nodes || [];
+      const extraDb = openStatsDb();
+      extraDb.exec("BEGIN");
+      try {
+        stored += ingestNodes(nodes, me.playerId, eventWithTournament(nodeEvent || event, tournament));
+        extraDb.exec("COMMIT");
+      } catch (err) {
+        extraDb.exec("ROLLBACK");
+        throw err;
+      }
+    }
+  }
+  return stored;
+}
+
+async function scrapeViaPlayerSets(me, id, slug) {
+  const keys = tournamentMatchKeys(id, slug);
+  if (!keys.size) return 0;
+  let stored = 0;
+  let seen = false;
+  let page = 1;
+  const maxPages = 8;
+  while (page <= maxPages) {
+    const data = await gql(setsQuery, { id: me.playerId, page, perPage: PAGE_SIZE }, { timeoutMs: 45_000 });
+    const block = data?.player?.sets;
+    const nodes = block?.nodes || [];
+    const totalPages = Number(block?.pageInfo?.totalPages) || page;
+    const dbh = openStatsDb();
+    dbh.exec("BEGIN");
+    let n = 0;
+    try {
+      for (const node of nodes) {
+        if (!nodeMatchesTournament(node, keys)) continue;
+        seen = true;
+        if (storeMappedSet(node, me.playerId)) n += 1;
+      }
+      dbh.exec("COMMIT");
+    } catch (err) {
+      dbh.exec("ROLLBACK");
+      throw err;
+    }
+    stored += n;
+    if (seen && n === 0) break;
+    if (page >= totalPages) break;
+    page += 1;
+  }
+  return stored;
+}
+
+/** Pull one event's sets from start.gg and write them into the stats DB. */
+export async function scrapeTournamentSets({ id = "", slug = "" } = {}) {
+  const me = await fetchConfiguredPlayer();
+  let stored = 0;
+  try {
+    stored += await scrapeViaTournamentQuery(me, id, slug);
+  } catch (err) {
+    console.warn(`[stats] tournament query failed: ${err instanceof Error ? err.message : err}`);
+  }
+  if (!stored) {
+    try {
+      stored += await scrapeViaPlayerSets(me, id, slug);
+    } catch (err) {
+      console.warn(`[stats] player-set scrape failed: ${err instanceof Error ? err.message : err}`);
+      if (!stored) throw err;
+    }
+  }
+  return stored;
 }
 
 function inferFromObs(obs, eventId, completedAt) {
@@ -567,8 +851,9 @@ async function crawlOneOpponent(oppId, index, total) {
   return lastPage;
 }
 
-async function crawlOpponents(mePlayerId) {
-  const queue = listOpponentsNeedingCoverage(mePlayerId);
+async function crawlOpponents(mePlayerIds) {
+  const mine = meIdSet(mePlayerIds);
+  const queue = listOpponentsNeedingCoverage("").filter((row) => !mine.has(row.id));
   setState({
     phase: "opponents",
     opponentsQueued: queue.length,
@@ -585,6 +870,394 @@ async function crawlOpponents(mePlayerId) {
     syncState.opponentsFetched = i + 1;
     saveJob();
   }
+}
+
+const NODES_ONLINE_QUERY = `
+query NodesOnline($ids: [ID]!) {
+  nodes(ids: $ids) {
+    id
+    __typename
+    ... on Tournament { isOnline }
+    ... on Event { isOnline }
+  }
+}
+`;
+
+function guessOnlineFromName(name) {
+  const text = String(name || "").toLowerCase();
+  if (/\bonline\b/.test(text) || /\bwifi\b/.test(text) || /\bnetplay\b/.test(text) || /\bquickplay\b/.test(text)) {
+    return true;
+  }
+  return null;
+}
+
+function chunk(list, size) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+function applyOnlineFlag(row, flag, kind) {
+  if (flag == null) flag = guessOnlineFromName(row.name);
+  if (flag == null) return 0;
+  return kind === "tournament" ? setTournamentOnline(row.id, flag) : setEventOnline(row.id, flag);
+}
+
+async function classifyOnlineNodes(rows, kind) {
+  let classified = 0;
+  for (const group of chunk(rows, 40)) {
+    const ids = group.map((row) => row.id).filter(Boolean);
+    if (!ids.length) continue;
+    try {
+      const data = await gqlSlow(NODES_ONLINE_QUERY, { ids });
+      const byId = new Map();
+      for (const node of data?.nodes || []) {
+        if (node?.id == null || node.isOnline == null) continue;
+        byId.set(String(node.id), node.isOnline);
+      }
+      const dbh = openStatsDb();
+      dbh.exec("BEGIN");
+      try {
+        for (const row of group) {
+          classified += applyOnlineFlag(row, byId.has(String(row.id)) ? byId.get(String(row.id)) : null, kind);
+        }
+        dbh.exec("COMMIT");
+      } catch (err) {
+        dbh.exec("ROLLBACK");
+        throw err;
+      }
+    } catch (err) {
+      console.warn(`[stats] venue backfill ${kind}: ${err instanceof Error ? err.message : err}`);
+      for (const row of group) classified += applyOnlineFlag(row, null, kind);
+    }
+    setState({ venueClassified: classified, message: `Classifying online vs offline — ${classified} labeled` });
+  }
+  return classified;
+}
+
+async function classifyTournamentsBySlug(rows) {
+  let classified = 0;
+  for (const group of chunk(rows, 12)) {
+    const selections = group.filter((row) => row.slug);
+    if (!selections.length) continue;
+    const varDefs = selections.map((_, i) => `$s${i}: String`).join(", ");
+    const fields = selections.map((row, i) => `t${i}: tournament(slug: $s${i}) { id isOnline }`).join("\n");
+    const variables = Object.fromEntries(selections.map((row, i) => [`s${i}`, row.slug]));
+    try {
+      const data = await gqlSlow(`query TournamentOnline(${varDefs}) {\n${fields}\n}`, variables);
+      for (let i = 0; i < selections.length; i += 1) {
+        const row = selections[i];
+        const node = data?.[`t${i}`];
+        classified += applyOnlineFlag(row, node?.isOnline ?? null, "tournament");
+      }
+    } catch (err) {
+      console.warn(`[stats] venue slug backfill: ${err instanceof Error ? err.message : err}`);
+      for (const row of selections) classified += applyOnlineFlag(row, null, "tournament");
+    }
+    setState({ venueClassified: classified, message: `Classifying online vs offline — ${classified} labeled` });
+  }
+  return classified;
+}
+
+export function missingVenueFlags() {
+  openStatsDb();
+  return listEventsMissingOnline().length + listTournamentsMissingOnline().length;
+}
+
+async function runVenueBackfill() {
+  openStatsDb();
+  const events = listEventsMissingOnline();
+  const tournaments = listTournamentsMissingOnline();
+  if (!events.length && !tournaments.length) {
+    setState({ venueBackfill: "done" });
+    return 0;
+  }
+  setState({
+    venueBackfill: "running",
+    venueClassified: 0,
+    message: "Classifying online vs offline tournaments…",
+  });
+  let classified = await classifyOnlineNodes(events, "event");
+  classified += await classifyOnlineNodes(listTournamentsMissingOnline(), "tournament");
+  const leftover = listTournamentsMissingOnline();
+  if (leftover.length) classified += await classifyTournamentsBySlug(leftover);
+  setState({
+    venueBackfill: "done",
+    venueClassified: classified,
+  });
+  return classified;
+}
+
+let venueRunning = null;
+
+function venueBackfillPromise() {
+  if (venueRunning) return venueRunning;
+  venueRunning = runVenueBackfill()
+    .catch((err) => {
+      console.warn("[stats] venue backfill failed:", err);
+      setState({ venueBackfill: "idle" });
+    })
+    .finally(() => {
+      venueRunning = null;
+    });
+  return venueRunning;
+}
+
+export function startVenueBackfill() {
+  if (!missingVenueFlags()) {
+    if (syncState.venueBackfill === "idle") setState({ venueBackfill: "done" });
+    return snapshot();
+  }
+  if (syncState.venueBackfill !== "running") {
+    setState({ venueBackfill: "running", message: "Classifying online vs offline tournaments…" });
+  }
+  venueBackfillPromise();
+  return snapshot();
+}
+
+function readSelfHistory() {
+  try {
+    const raw = JSON.parse(getMeta("selfHistory") || "{}");
+    if (raw && typeof raw === "object") return raw;
+  } catch {
+    /* ignore */
+  }
+  return {};
+}
+
+function readSelfCursor(playerId) {
+  const row = readSelfHistory()[playerId];
+  if (!row || typeof row !== "object") return { complete: false, tailFrom: null, totalPages: 0 };
+  const tailFrom = Number(row.tailFrom);
+  return {
+    complete: Boolean(row.complete),
+    tailFrom: Number.isInteger(tailFrom) && tailFrom > 0 ? tailFrom : null,
+    totalPages: Number(row.totalPages) || 0,
+  };
+}
+
+function writeSelfCursor(playerId, cursor) {
+  const all = readSelfHistory();
+  all[playerId] = { ...cursor, updatedAt: Date.now() };
+  setMeta("selfHistory", JSON.stringify(all));
+}
+
+async function loadSetsPage(playerId, page) {
+  let size = PAGE_SIZE;
+  while (true) {
+    try {
+      const data = await gqlSlow(setsQuery, { id: playerId, page, perPage: size });
+      const block = data?.player?.sets;
+      return {
+        nodes: block?.nodes || [],
+        totalPages: Math.min(Number(block?.pageInfo?.totalPages) || page, MAX_SET_PAGES),
+      };
+    } catch (err) {
+      if (isComplexityError(err) && size > 8) {
+        size = Math.max(8, Math.floor(size / 2));
+        console.warn(`[stats] complexity on ${playerId} page ${page}; retrying at perPage=${size}`);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function storeNodes(nodes, meIds) {
+  const dbh = openStatsDb();
+  dbh.exec("BEGIN");
+  try {
+    let stored = 0;
+    for (const node of nodes || []) {
+      if (storeMappedSet(node, meIds)) stored += 1;
+    }
+    dbh.exec("COMMIT");
+    return stored;
+  } catch (err) {
+    dbh.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+function pageGap(nodes, meIds) {
+  const ids = [];
+  for (const node of nodes || []) {
+    const id = notableSetId(node, meIds);
+    if (id) ids.push(id);
+  }
+  const present = setsPresent(ids);
+  return ids.filter((id) => !present.has(id));
+}
+
+async function storeSetPage(playerId, page, meIds, label) {
+  const loaded = await loadSetsPage(playerId, page);
+  const missing = pageGap(loaded.nodes, meIds);
+  const stored = storeNodes(loaded.nodes, meIds);
+  syncState.setsSeen += loaded.nodes.length;
+  syncState.setsStored += stored;
+  writeSelfCursor(playerId, { complete: false, tailFrom: page + 1, totalPages: loaded.totalPages });
+  syncState.pages = page;
+  setState({
+    phase: "sets",
+    currentPage: page,
+    currentTotalPages: loaded.totalPages,
+    message: `${label} sets ${page} / ${loaded.totalPages}`,
+  });
+  saveJob();
+  return { ...loaded, missing, stored };
+}
+
+async function walkSetPages(playerId, meIds, label, fromPage) {
+  let page = Math.max(1, fromPage);
+  let totalPages = page;
+  let added = 0;
+  while (page <= totalPages) {
+    const loaded = await storeSetPage(playerId, page, meIds, label);
+    totalPages = loaded.totalPages;
+    added += loaded.missing.length;
+    page += 1;
+  }
+  writeSelfCursor(playerId, { complete: true, tailFrom: null, totalPages });
+  return added;
+}
+
+async function fillPlayerHistory(player, meIds, { force = false } = {}) {
+  const playerId = player.playerId;
+  const label = player.prefix ? `${player.prefix} | ${player.gamerTag}` : player.gamerTag || playerId;
+  if (force) {
+    console.log(`[stats] full set pull for ${label}`);
+    return walkSetPages(playerId, meIds, label, 1);
+  }
+
+  const cursor = readSelfCursor(playerId);
+  if (cursor.tailFrom) {
+    const head = await catchNewSets(playerId, meIds, label);
+    const added = head.added + (await walkSetPages(playerId, meIds, label, cursor.tailFrom));
+    console.log(`[stats] ${label}: resumed older sets at page ${cursor.tailFrom} (${added} new)`);
+    return added;
+  }
+
+  if (cursor.complete) {
+    const head = await catchNewSets(playerId, meIds, label);
+    const last = await loadSetsPage(playerId, head.totalPages);
+    const missingTail = pageGap(last.nodes, meIds);
+    if (!missingTail.length) {
+      writeSelfCursor(playerId, { complete: true, tailFrom: null, totalPages: head.totalPages });
+      if (head.added) console.log(`[stats] ${label}: stored ${head.added} new sets`);
+      return head.added;
+    }
+  }
+
+  const peeked = new Map();
+  const peek = async (page) => {
+    if (!peeked.has(page)) {
+      const loaded = await loadSetsPage(playerId, page);
+      peeked.set(page, { ...loaded, missing: pageGap(loaded.nodes, meIds) });
+    }
+    return peeked.get(page);
+  };
+  let added = 0;
+  let page = 1;
+  let totalPages = (await peek(1)).totalPages;
+  const remember = (next) => {
+    writeSelfCursor(playerId, { complete: false, tailFrom: next, totalPages });
+  };
+  const take = (entry, next) => {
+    totalPages = entry.totalPages;
+    added += entry.missing.length;
+    const stored = storeNodes(entry.nodes, meIds);
+    syncState.setsSeen += entry.nodes.length;
+    syncState.setsStored += stored;
+    syncState.pages = next;
+    remember(next + 1);
+    setState({
+      phase: "sets",
+      currentPage: next,
+      currentTotalPages: totalPages,
+      message: `${label} sets ${next} / ${totalPages}`,
+    });
+    saveJob();
+  };
+  while (page <= totalPages && (await peek(page)).missing.length > 0) {
+    take(peeked.get(page), page);
+    page += 1;
+  }
+  let tailFrom = null;
+  if (page <= totalPages && (await peek(totalPages)).missing.length > 0) {
+    let lo = page;
+    let hi = totalPages;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if ((await peek(mid)).missing.length > 0) hi = mid;
+      else lo = mid;
+    }
+    tailFrom = hi;
+  }
+  if (tailFrom) {
+    remember(tailFrom);
+    for (let next = tailFrom; next <= totalPages; next += 1) {
+      const entry = peeked.get(next) || (await peek(next));
+      totalPages = entry.totalPages;
+      added += entry.missing.length;
+      const stored = storeNodes(entry.nodes, meIds);
+      syncState.setsSeen += entry.nodes.length;
+      syncState.setsStored += stored;
+      syncState.pages = next;
+      remember(next + 1);
+      setState({
+        phase: "sets",
+        currentPage: next,
+        currentTotalPages: totalPages,
+        message: `${label} sets ${next} / ${totalPages}`,
+      });
+      saveJob();
+    }
+  }
+  writeSelfCursor(playerId, { complete: true, tailFrom: null, totalPages });
+  console.log(`[stats] ${label}: history check stored ${added} missing sets`);
+  return added;
+}
+
+async function catchNewSets(playerId, meIds, label) {
+  let page = 1;
+  let totalPages = 1;
+  let added = 0;
+  while (page <= totalPages) {
+    const loaded = await loadSetsPage(playerId, page);
+    totalPages = loaded.totalPages;
+    const missing = pageGap(loaded.nodes, meIds);
+    if (!missing.length) break;
+    added += missing.length;
+    storeNodes(loaded.nodes, meIds);
+    syncState.setsSeen += loaded.nodes.length;
+    syncState.setsStored += missing.length;
+    setState({
+      phase: "sets",
+      currentPage: page,
+      currentTotalPages: totalPages,
+      message: `${label} sets ${page} / ${totalPages}`,
+    });
+    saveJob();
+    page += 1;
+  }
+  return { added, totalPages };
+}
+
+async function fillSelfHistories({ force = false } = {}) {
+  const players = await fetchConfiguredPlayers();
+  const meIds = new Set(players.map((player) => player.playerId));
+  let added = 0;
+  for (const player of players) {
+    upsertPlayer({
+      id: player.playerId,
+      gamerTag: player.gamerTag,
+      prefix: player.prefix,
+      userSlug: player.userSlug,
+    });
+    added += await fillPlayerHistory(player, meIds, { force });
+  }
+  if (players[0]) setMeta("player", JSON.stringify(players[0]));
+  return { players, added };
 }
 
 async function runSync({ refresh = false, deep = false } = {}) {
@@ -614,43 +1287,26 @@ async function runSync({ refresh = false, deep = false } = {}) {
 
   try {
     openStatsDb();
-    const me = await fetchConfiguredPlayer();
-    upsertPlayer({
-      id: me.playerId,
-      gamerTag: me.gamerTag,
-      prefix: me.prefix,
-      userSlug: me.userSlug,
-    });
-    setMeta("player", JSON.stringify(me));
-
-    if (!deep || refresh || statsSummary().sets === 0) {
-      setState({ message: `Pulling Ultimate singles for ${me.gamerTag || me.playerId}…`, phase: "sets" });
-      const result = await fetchPlayerSetPages(me.playerId, {
-        maxPages: MAX_SET_PAGES,
-        onPage(nodes, page, totalPages) {
-          let stored = 0;
-          for (const node of nodes) {
-            syncState.setsSeen += 1;
-            if (storeMappedSet(node, me.playerId)) stored += 1;
-          }
-          syncState.setsStored += stored;
-          syncState.pages = page;
-          setState({
-            message: `Your sets ${page} / ${totalPages} — ${syncState.setsStored} Ultimate singles stored`,
-          });
-          return stored;
-        },
-      });
-      setState({ pages: result.pages });
-      if (refresh) clearInferredCharacters();
+    if (missingVenueFlags()) {
+      setState({ phase: "venue", message: "Classifying online vs offline tournaments…" });
+      await venueBackfillPromise();
     }
+    setState({
+      phase: "sets",
+      message: refresh ? "Re-reading your start.gg sets…" : "Checking start.gg for missing sets…",
+    });
+    const { players, added } = await fillSelfHistories({ force: refresh });
+    const meIds = players.map((player) => player.playerId);
+    if (refresh) clearInferredCharacters();
 
-    await fillFromExistingObservations();
-    await crawlOpponents(me.playerId);
-
-    setState({ phase: "infer", message: "Final pass on remaining unknown sets…" });
-    const extra = inferMissingCharacters();
-    syncState.inferredFilled += extra;
+    const pending = listOpponentsNeedingCoverage("").filter((row) => !new Set(meIds).has(row.id));
+    if (added > 0 || refresh || pending.length > 0) {
+      await fillFromExistingObservations();
+      await crawlOpponents(meIds);
+      setState({ phase: "infer", message: "Final pass on remaining unknown sets…" });
+      const extra = inferMissingCharacters();
+      syncState.inferredFilled += extra;
+    }
     setMeta("syncedAt", String(Date.now()));
     setMeta("syncSummary", JSON.stringify({ ...statsSummary(), inferredFilled: syncState.inferredFilled }));
     const summary = statsSummary();
@@ -701,14 +1357,23 @@ export function startSync({ refresh = false, deep = false } = {}) {
   return snapshot();
 }
 
+let catchupTimer = null;
+
+export function ensureCatchup() {
+  return startSync({ refresh: false, deep: false });
+}
+
 export function resumeBackgroundJobs() {
-  if (running || syncState.status === "running") return snapshot();
-  const pending = coverageSummary().pending;
-  const queued = listOpponentsNeedingCoverage("").length;
-  const job = readJob();
-  if (pending > 0 || queued > 0 || job?.status === "running") {
-    console.log(`[stats] resuming cached opponent fill (${queued} opponents left)`);
-    return startSync({ deep: true });
+  if (!catchupTimer) {
+    catchupTimer = setInterval(() => {
+      try {
+        ensureCatchup();
+      } catch (err) {
+        console.warn(`[stats] catchup failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }, CATCHUP_INTERVAL_MS);
+    catchupTimer.unref?.();
   }
-  return snapshot();
+  console.log("[stats] checking set history for gaps");
+  return ensureCatchup();
 }

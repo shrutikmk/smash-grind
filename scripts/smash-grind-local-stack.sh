@@ -28,7 +28,10 @@
 #   SMASH_GRIND_BOXX_DIR — B0XX studio JSON + UF2 builds (default: $DATA_DIR/boxx)
 #   SMASH_GRIND_COACH_PORT=5195
 #   SMASH_GRIND_COACH_WAIT_SEC=15
+#   SMASH_GRIND_DISCORD_PORT=5196
+#   SMASH_GRIND_DISCORD_WAIT_SEC=15
 #   SMASH_GRIND_COACH_DIR — coach index/traces/threads (default: $DATA_DIR/coach)
+#   SMASH_GRIND_WIKI_DIR — SmashWiki SSBU character JSON (default: $DATA_DIR/wiki)
 #   VLLM_14B_BASE_URL / VLLM_14B_MODEL — optional; otherwise discovers scheduler :8000 / gateway :8766
 #   BOXX_MACRO_ROOT — sibling boxx-macro repo (default: $ROOT/../boxx-macro)
 #
@@ -37,12 +40,17 @@
 #   SMASH_GRIND_SCRATCH_DIR — ffmpeg/yt-dlp temps (default: $DATA_DIR/scratch)
 #   SMASH_GRIND_CACHE_DIR — yt-dlp cache (default: $DATA_DIR/cache)
 #   SMASH_GRIND_COOKIES_DIR — cookies.txt exports (default: $DATA_DIR/cookies)
+#   SMASH_GRIND_VOD_CONCURRENCY — max parallel VOD encodes (default 1)
+#   SMASH_GRIND_FFMPEG_THREADS — ffmpeg threads per encode (default 2)
 #   SMASH_GRIND_VENV / LOCAL_STACK_VENV — Python venv with fastapi/yt-dlp
 #                                 (default: $ROOT/.venv; created + pip installed if missing)
 #   YOUTUBE_COOKIES_FILE / TWITCH_COOKIES_FILE — optional Netscape cookies.txt
 #   STARTGG_API_TOKEN / STARTGG_API_KEY — start.gg GraphQL token (home schedule rail)
 #                                 loaded from $ROOT/.env, else ../norcal-smash-pr-maker/.env
+#   DISCORD_BOT_TOKEN / DISCORD_GUILD_ID — when both are set, saving a fighter note
+#                                 updates that fighter's Discord channel and threads
 #   SMASH_GRIND_STARTGG_USER — start.gg user slug, default e81679bd
+#   SMASH_GRIND_STARTGG_ALIASES — extra slugs whose sets belong to that user
 #
 # Runtime: Node.js + npm (Vite UI + media API) and Python (VOD downloader).
 # Binds to 127.0.0.1. No Docker. ffmpeg on PATH is required for link downloads.
@@ -95,6 +103,10 @@ COACH_PORT="${SMASH_GRIND_COACH_PORT:-5195}"
 COACH_WAIT_SEC="${SMASH_GRIND_COACH_WAIT_SEC:-15}"
 COACH_DIR="${SMASH_GRIND_COACH_DIR:-$DATA_DIR/coach}"
 COACH_HEALTH="http://127.0.0.1:${COACH_PORT}/api/coach/health"
+DISCORD_PORT="${SMASH_GRIND_DISCORD_PORT:-5196}"
+DISCORD_WAIT_SEC="${SMASH_GRIND_DISCORD_WAIT_SEC:-15}"
+DISCORD_HEALTH="http://127.0.0.1:${DISCORD_PORT}/api/discord/health"
+WIKI_DIR="${SMASH_GRIND_WIKI_DIR:-$DATA_DIR/wiki}"
 
 # Python venv for the VOD downloader (fastapi + yt-dlp).
 # Resolution: SMASH_GRIND_VENV → LOCAL_STACK_VENV → $ROOT/.venv (created if missing).
@@ -130,6 +142,54 @@ ensure_stack_venv() {
     echo "Installing Python VOD dependencies ..."
     python3 -m pip install -r "$ROOT/requirements.txt"
   fi
+}
+
+stop_session() {
+  local name=$1
+  local pid=$2
+  if ! kill -0 "$pid" 2>/dev/null; then
+    return 0
+  fi
+  echo "  SIGTERM $name (pid $pid, process group)"
+  # Services start with start_new_session=True, so -$pid is the whole group
+  # (uvicorn + any ffmpeg/yt-dlp children still in that session).
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+}
+
+kill_session() {
+  local name=$1
+  local pid=$2
+  if ! kill -0 "$pid" 2>/dev/null; then
+    return 0
+  fi
+  echo "  SIGKILL $name (pid $pid, process group)"
+  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+}
+
+reap_vod_helpers() {
+  # Orphan ffmpeg leftover after a VOD API restart (own session, not in pidfile).
+  local dir pid
+  for dir in "$VODS_DIR" "$SCRATCH_DIR"; do
+    [[ -n "$dir" ]] || continue
+    while read -r pid; do
+      [[ -n "$pid" ]] || continue
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "  SIGTERM leftover encode (pid $pid)"
+        kill -TERM "$pid" 2>/dev/null || true
+      fi
+    done < <(pgrep -f "ffmpeg.*${dir}" 2>/dev/null || true)
+  done
+  sleep 0.4
+  for dir in "$VODS_DIR" "$SCRATCH_DIR"; do
+    [[ -n "$dir" ]] || continue
+    while read -r pid; do
+      [[ -n "$pid" ]] || continue
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "  SIGKILL leftover encode (pid $pid)"
+        kill -KILL "$pid" 2>/dev/null || true
+      fi
+    done < <(pgrep -f "ffmpeg.*${dir}" 2>/dev/null || true)
+  done
 }
 
 free_port() {
@@ -206,6 +266,7 @@ print_ready_banner() {
   echo "  Framedata: http://127.0.0.1:${FRAMEDATA_PORT}/api/framedata/health"
   echo "  B0XX API:  http://127.0.0.1:${BOXX_PORT}/api/boxx/health"
   echo "  Coach API: http://127.0.0.1:${COACH_PORT}/api/coach/health"
+  echo "  Discord:   http://127.0.0.1:${DISCORD_PORT}/api/discord/health"
   echo "  Library:   $DATA_DIR"
   echo "  Media dir: $MEDIA_DIR"
   echo "  Notes dir: $NOTES_DIR"
@@ -257,22 +318,19 @@ cmd_stop() {
     local idx
     for ((idx = ${#lines[@]} - 1; idx >= 0; idx--)); do
       read -r name pid <<<"${lines[idx]}"
-      if kill -0 "$pid" 2>/dev/null; then
-        echo "  SIGTERM $name (pid $pid)"
-        kill -TERM "$pid" 2>/dev/null || true
-      fi
+      stop_session "$name" "$pid"
     done
     sleep 1
     for ((idx = ${#lines[@]} - 1; idx >= 0; idx--)); do
       read -r name pid <<<"${lines[idx]}"
-      if kill -0 "$pid" 2>/dev/null; then
-        echo "  SIGKILL $name (pid $pid)"
-        kill -KILL "$pid" 2>/dev/null || true
-      fi
+      kill_session "$name" "$pid"
     done
     rm -f "$PIDFILE"
   fi
+  echo "Reaping leftover VOD encodes …"
+  reap_vod_helpers
   free_port "$WEB_PORT"
+  free_port "$DISCORD_PORT"
   free_port "$COACH_PORT"
   free_port "$BOXX_PORT"
   free_port "$FRAMEDATA_PORT"
@@ -286,9 +344,9 @@ cmd_start() {
     "$MEDIA_DIR/images" "$MEDIA_DIR/videos" "$MEDIA_DIR/clips" "$NOTES_DIR" \
     "$VODS_DIR" "$SCRATCH_DIR/clips" "$SCRATCH_DIR/downloads" \
     "$CACHE_DIR/yt-dlp" "$COOKIES_DIR" "$FRAMEDATA_DIR" "$BOXX_DIR/builds" \
-    "$COACH_DIR/threads"
+    "$COACH_DIR/threads" "$WIKI_DIR"
   touch "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log" \
-    "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
+    "$LOGDIR/boxx.log" "$LOGDIR/coach.log" "$LOGDIR/discord.log"
 
   if [[ -f "$PIDFILE" ]]; then
     local any_alive=0
@@ -305,6 +363,7 @@ cmd_start() {
     fi
   fi
   rm -f "$PIDFILE"
+  reap_vod_helpers
 
   if ! command -v npm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
     echo "error: node/npm not on PATH (install Node.js)" >&2
@@ -324,6 +383,7 @@ cmd_start() {
   free_port "$FRAMEDATA_PORT"
   free_port "$BOXX_PORT"
   free_port "$COACH_PORT"
+  free_port "$DISCORD_PORT"
   free_port "$WEB_PORT"
 
   echo "Starting media API on port $MEDIA_PORT (log: $LOGDIR/media.log) ..."
@@ -548,6 +608,52 @@ PY
     exit 1
   fi
 
+  echo "Starting Discord sync on port $DISCORD_PORT (log: $LOGDIR/discord.log) ..."
+  local discord_pid
+  discord_pid="$(
+    LOGFILE="$LOGDIR/discord.log" ROOT="$ROOT" DISCORD_PORT="$DISCORD_PORT" \
+    SMASH_GRIND_DATA_DIR="$DATA_DIR" SMASH_GRIND_NOTES_DIR="$NOTES_DIR" \
+    SMASH_GRIND_MEDIA_DIR="$MEDIA_DIR" python3 - <<'PY'
+import os
+import subprocess
+
+cmd = [
+    "uvicorn",
+    "server.discordsync:app",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    os.environ["DISCORD_PORT"],
+]
+log = open(os.environ["LOGFILE"], "a")
+proc = subprocess.Popen(
+    cmd,
+    stdin=subprocess.DEVNULL,
+    stdout=log,
+    stderr=subprocess.STDOUT,
+    start_new_session=True,
+    cwd=os.environ["ROOT"],
+    env={**os.environ},
+)
+print(proc.pid)
+PY
+  )"
+  echo "discord $discord_pid" >>"$PIDFILE"
+
+  sleep 0.4
+  if ! kill -0 "$discord_pid" 2>/dev/null; then
+    echo "error: discord sync exited right after start. See $LOGDIR/discord.log" >&2
+    tail -n 80 "$LOGDIR/discord.log" >&2 || true
+    cmd_stop || true
+    exit 1
+  fi
+  if ! wait_ok "$DISCORD_HEALTH" "Discord sync" "$DISCORD_WAIT_SEC" "$discord_pid"; then
+    echo "Discord log tail ($LOGDIR/discord.log):" >&2
+    tail -n 60 "$LOGDIR/discord.log" 2>/dev/null || true
+    cmd_stop || true
+    exit 1
+  fi
+
   echo "Starting web UI on port $WEB_PORT (log: $LOGDIR/web.log) ..."
   # New session so Vite survives the launching shell (agent/CI process-group cleanup).
   local web_pid
@@ -606,10 +712,10 @@ cmd_logs() {
   fi
   mkdir -p "$LOGDIR"
   touch "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" "$LOGDIR/framedata.log" \
-    "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
+    "$LOGDIR/boxx.log" "$LOGDIR/coach.log" "$LOGDIR/discord.log"
   echo "Tailing logs (Ctrl+C stops tail only). Logs: $LOGDIR"
   tail -n 50 -f "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" \
-    "$LOGDIR/framedata.log" "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
+    "$LOGDIR/framedata.log" "$LOGDIR/boxx.log" "$LOGDIR/coach.log" "$LOGDIR/discord.log"
 }
 
 cleanup_run() {
@@ -621,7 +727,7 @@ cmd_run() {
   SMASH_GRIND_STACK_FOREGROUND=1 cmd_start
   echo "Tailing logs (Ctrl+C stops the stack). Logs: $LOGDIR"
   tail -n 0 -f "$LOGDIR/web.log" "$LOGDIR/media.log" "$LOGDIR/vods.log" \
-    "$LOGDIR/framedata.log" "$LOGDIR/boxx.log" "$LOGDIR/coach.log"
+    "$LOGDIR/framedata.log" "$LOGDIR/boxx.log" "$LOGDIR/coach.log" "$LOGDIR/discord.log"
 }
 
 usage() {

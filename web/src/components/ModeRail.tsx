@@ -1,8 +1,9 @@
-import { Link, NavLink } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { type CSSProperties, useEffect, useState } from "react";
 import { fighterHeadSrc, getFighter } from "../data/fighters";
 import { MAINS, getMain, mainFighter, notesVodPath, type MainSlug } from "../data/mains";
 import { listPendingVods, subscribeVodsChanged, type QueuedVod } from "../lib/vods";
+import PracticeClock from "./PracticeClock";
 import "./ModeRail.css";
 
 const COLLAPSED_KEY = "smash-grind.mode-rail.collapsed";
@@ -12,13 +13,20 @@ type Props = {
   hrefFor: (main: MainSlug) => string;
   /** Film-study queue lives on the roster. Character pages only switch mains. */
   showQueue?: boolean;
+  /** Start minimized until the user toggles this rail. Stored separately from other pages. */
+  defaultCollapsed?: boolean;
+  /** Persist this rail's open/closed state under its own key. */
+  storageKey?: string;
 };
 
-function readCollapsed(): boolean {
+function readCollapsed(key: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(COLLAPSED_KEY) === "1";
+    const stored = localStorage.getItem(key);
+    if (stored === "1") return true;
+    if (stored === "0") return false;
+    return fallback;
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -59,7 +67,10 @@ function QueueThumb({ item }: { item: QueuedVod }) {
 function QueueCard({ item, currentMain }: { item: QueuedVod; currentMain: MainSlug }) {
   const fighter = getFighter(item.fighterSlug);
   const mainMeta = item.main === currentMain ? undefined : getMain(item.main);
-  const meta = [fighter?.name, mainMeta?.name].filter(Boolean).join(" · ");
+  const oppNames = (item.vod.oppSlugs?.length ? item.vod.oppSlugs : [item.fighterSlug])
+    .map((slug) => getFighter(slug)?.name)
+    .filter(Boolean);
+  const meta = [oppNames.join(" / ") || fighter?.name, mainMeta?.name].filter(Boolean).join(" · ");
   return (
     <li className="mode-rail__queue-card">
       <Link className="mode-rail__queue-hit" to={notesVodPath(item.main, item.fighterSlug, item.vod.id)}>
@@ -73,8 +84,14 @@ function QueueCard({ item, currentMain }: { item: QueuedVod; currentMain: MainSl
   );
 }
 
-export default function ModeRail({ main, hrefFor, showQueue = true }: Props) {
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+export default function ModeRail({
+  main,
+  hrefFor,
+  showQueue = true,
+  defaultCollapsed = false,
+  storageKey = COLLAPSED_KEY,
+}: Props) {
+  const [collapsed, setCollapsed] = useState(() => readCollapsed(storageKey, defaultCollapsed));
   const [queue, setQueue] = useState<QueuedVod[]>(() => (showQueue ? listPendingVods() : []));
 
   useEffect(() => {
@@ -91,7 +108,7 @@ export default function ModeRail({ main, hrefFor, showQueue = true }: Props) {
     setCollapsed((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0");
+        localStorage.setItem(storageKey, next ? "1" : "0");
       } catch {
         /* ignore quota / private mode */
       }
@@ -100,7 +117,9 @@ export default function ModeRail({ main, hrefFor, showQueue = true }: Props) {
   }
 
   return (
-    <aside className={`mode-rail${collapsed ? " is-collapsed" : ""}${showQueue ? "" : " mode-rail--compact"}`}>
+    <aside
+      className={`mode-rail${collapsed ? " is-collapsed" : ""}`}
+    >
       <button
         type="button"
         className="mode-rail__toggle"
@@ -119,12 +138,11 @@ export default function ModeRail({ main, hrefFor, showQueue = true }: Props) {
         <nav className="mode-rail__nav" aria-label="Your character">
           {MAINS.map((item) => {
             const fighter = mainFighter(item.slug);
+            const active = main === item.slug;
             return (
-              <NavLink
+              <div
                 key={item.slug}
-                to={hrefFor(item.slug)}
-                className={main === item.slug ? "is-active" : ""}
-                title={item.name}
+                className={active ? "mode-rail__row is-active" : "mode-rail__row"}
                 style={
                   {
                     "--mode-c": fighter.color,
@@ -132,9 +150,17 @@ export default function ModeRail({ main, hrefFor, showQueue = true }: Props) {
                   } as CSSProperties
                 }
               >
-                <RailHead slug={item.slug} />
-                <span className="mode-rail__label">{item.name}</span>
-              </NavLink>
+                <Link
+                  to={hrefFor(item.slug)}
+                  className="mode-rail__link"
+                  title={item.name}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <RailHead slug={item.slug} />
+                  <span className="mode-rail__label">{item.name}</span>
+                </Link>
+                <PracticeClock main={item.slug} />
+              </div>
             );
           })}
         </nav>

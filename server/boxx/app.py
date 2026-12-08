@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .codegen import (
+    MAX_PROFILES,
     default_roa_profile,
     load_studio,
     save_studio,
@@ -69,6 +70,7 @@ class StudioDoc(BaseModel):
 
 class NewProfileBody(BaseModel):
     pluginHold: str = "none"
+    pluginButtons: list[str] | None = None
     name: str | None = None
 
 
@@ -126,16 +128,13 @@ def put_studio(doc: StudioDoc):
 def add_profile(body: NewProfileBody):
     _ensure_layout()
     doc = load_studio(STUDIO_PATH)
-    hold = body.pluginHold
-    if hold not in ("none", "y", "x", "z", "ls"):
-        raise HTTPException(400, f"invalid pluginHold {hold}")
-    if hold != "none":
-        for p in doc.get("profiles") or []:
-            if p.get("pluginHold") == hold:
-                raise HTTPException(400, f"pluginHold {hold} already used")
+    active = [p for p in doc.get("profiles") or [] if not p.get("archived")]
+    if len(active) >= MAX_PROFILES:
+        raise HTTPException(400, f"at most {MAX_PROFILES} active profiles")
     pid = f"profile-{int(time.time())}"
-    name = body.name or f"New ({hold.upper() if hold != 'none' else 'no hold'})"
-    profile = default_roa_profile(hold, pid, name)
+    name = body.name or "Blank"
+    chord = body.pluginButtons if body.pluginButtons is not None else []
+    profile = default_roa_profile("none", pid, name, plugin_buttons=chord)
     doc.setdefault("profiles", []).append(profile)
     errors = validate_studio(doc)
     if errors:

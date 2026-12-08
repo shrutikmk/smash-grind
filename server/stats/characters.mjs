@@ -97,7 +97,7 @@ const EXTRA_ALIASES = [
   ["peach", "Daisy"],
   ["samus", "Dark Samus"],
   ["pit", "Dark Pit"],
-  ["belmonts", "Simon", "Richter", "Belmont"],
+  ["belmonts", "Simon", "Richter", "Belmont", "Simon Belmont", "Richter Belmont"],
   ["rob", "ROB", "Rob"],
   ["mr-game-and-watch", "Game & Watch", "Game and Watch", "GnW", "G&W"],
   ["pokemon-trainer", "Pokemon Trainer", "PT"],
@@ -148,5 +148,7 @@ export function characterFromName(name) {
 }
 
 export function characterFromSlug(slug) {
-  return BY_SLUG.get(canonicalCharacterSlug(slug)) || null;
+  const raw = String(slug || "");
+  const canonical = canonicalCharacterSlug(raw);
+  return BY_SLUG.get(canonical) || BY_FOLD.get(foldName(canonical)) || BY_FOLD.get(foldName(raw)) || null;
 }

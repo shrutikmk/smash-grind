@@ -25,6 +25,37 @@ EXTRA_ALIASES = {
     "sda": ("spot dodge attack",),
 }
 
+# Spoken nicknames → roster slugs (query parse + FTS expansion).
+FIGHTER_NICKNAMES = {
+    "dk": "donkey-kong",
+    "donkeykong": "donkey-kong",
+    "ic": "ice-climbers",
+    "ics": "ice-climbers",
+    "iceclimbers": "ice-climbers",
+    "gnw": "mr-game-and-watch",
+    "zss": "zero-suit-samus",
+    "pt": "pokemon-trainer",
+    "ddd": "king-dedede",
+    "krool": "king-k-rool",
+    "banjo": "banjo-and-kazooie",
+}
+
+# Spoken positioning → wiki phrasing (SSBU pages say "overhead" / "juggle", not "above DK").
+_QUERY_EXPAND = {
+    "above": ("overhead", "juggle", "juggling", "utilt", "uair"),
+    "overhead": ("above", "juggle"),
+    "juggle": ("overhead", "above", "uair"),
+}
+_FTS_STOP = {
+    "a", "an", "the", "is", "it", "to", "be", "of", "and", "or", "as", "for",
+    "how", "do", "i", "my", "me", "we", "you", "your", "what", "why", "when",
+    "where", "which", "should", "can", "does", "did", "are", "was", "were",
+    "good", "idea", "bad", "vs", "versus", "this", "that", "with", "from",
+    "in", "on", "at", "if", "not", "no", "yes", "any", "about", "into", "so",
+    "too", "very", "just", "than", "then", "them", "they", "there", "here",
+    "have", "has", "had", "will", "would", "could", "been", "being",
+}
+
 
 @dataclass
 class RetrievedChunk:
@@ -94,6 +125,13 @@ _FIGHTERS = _fighter_tokens()
 def _normalize_fighter(token: str) -> str | None:
     t = token.strip().lower().replace("_", "-")
     compact = t.replace(" ", "-")
+    nick = (
+        FIGHTER_NICKNAMES.get(t)
+        or FIGHTER_NICKNAMES.get(compact)
+        or FIGHTER_NICKNAMES.get(t.replace("-", ""))
+    )
+    if nick:
+        return nick
     if compact in _FIGHTERS or t in _FIGHTERS:
         # Prefer hyphenated slug form
         if " " in t:
@@ -215,6 +253,9 @@ def citation_for(row: sqlite3.Row | dict) -> str:
         return f"[ufd {row['fighter_slug']} {row['move_name']}{adv}]"
     if kind == "clip":
         return f"[clip {row['media_id']}]"
+    if kind == "wiki":
+        heading = row["heading_path"] or "overview"
+        return f"[wiki {row['fighter_slug']} / {heading}]"
     return f"[{kind} {row['id']}]"
 
 
@@ -241,16 +282,34 @@ def _row_to_chunk(row: sqlite3.Row, score: float) -> RetrievedChunk:
     )
 
 
-def _fts_query(raw: str) -> str:
-    # Quote tokens for FTS5; drop very short ones
+def _content_tokens(raw: str) -> list[str]:
     tokens = re.findall(r"[a-zA-Z0-9][a-zA-Z0-9\-']{1,}", raw)
-    parts = []
+    out: list[str] = []
+    seen: set[str] = set()
     for t in tokens:
-        if len(t) < 2:
+        low = t.lower()
+        if len(low) < 2 or low in _FTS_STOP:
             continue
+        nick = _normalize_fighter(low)
+        expanded = [low]
+        if nick and nick != low:
+            expanded.append(nick)
+        expanded.extend(_QUERY_EXPAND.get(low, ()))
+        for item in expanded:
+            if item not in seen:
+                seen.add(item)
+                out.append(item)
+    return out
+
+
+def _fts_query(raw: str) -> str:
+    """OR of content tokens. FTS5 AND (bare spaces) fails on full questions."""
+    parts = []
+    for t in _content_tokens(raw):
         safe = t.replace('"', "")
-        parts.append(f'"{safe}"')
-    return " ".join(parts) if parts else '"smash"'
+        if safe:
+            parts.append(f'"{safe}"')
+    return " OR ".join(parts[:32])
 
 
 def retrieve(
@@ -258,7 +317,7 @@ def retrieve(
     *,
     main: str | None = None,
     opponent: str | None = None,
-    k: int = 8,
+    k: int = 10,
     db_path: Path | None = None,
     kinds: list[str] | None = None,
     use_fts: bool = True,
@@ -285,6 +344,13 @@ def retrieve(
         def consider(row: sqlite3.Row, score: float) -> None:
             cid = row["id"]
             rows_by_id[cid] = row
+            kind = row["kind"]
+            if kind == "note":
+                score += 0.5
+            elif kind == "clip":
+                score += 0.3
+            elif kind == "wiki":
+                score += 0.12
             scores[cid] = max(scores.get(cid, 0.0), score)
 
         filters: list[str] = []
@@ -304,37 +370,62 @@ def retrieve(
             filters.append("((kind != 'note' AND kind != 'clip') OR opponent = ?)")
             params.append(opponent)
 
+        wiki_fighters = [f for f in (main, opponent) if f]
+        if wiki_fighters:
+            filters.append(
+                f"(kind != 'wiki' OR fighter_slug IN ({','.join('?' * len(wiki_fighters))}))"
+            )
+            params.extend(wiki_fighters)
+
         base_where = " AND ".join(filters) if filters else "1=1"
         base_params = params
 
+        content_tokens = _content_tokens(query)
         if use_fts:
             fts_q = _fts_query(query)
-            try:
-                fts_rows = conn.execute(
-                    f"""
-                    SELECT c.*, bm25(chunks_fts) AS rank
-                    FROM chunks_fts
-                    JOIN chunks c ON c.id = chunks_fts.id
-                    WHERE chunks_fts MATCH ?
-                      AND ({base_where})
-                    ORDER BY rank
-                    LIMIT 40
-                    """,
-                    [fts_q, *base_params],
-                ).fetchall()
-                for i, row in enumerate(fts_rows):
-                    # bm25 is lower-is-better; invert
-                    rank = float(row["rank"]) if row["rank"] is not None else i
-                    score = 1.0 / (1.0 + max(0.0, rank)) + (0.02 * (40 - i))
-                    consider(row, score)
-            except sqlite3.OperationalError:
-                # Bad FTS query — fall back to LIKE
-                like = f"%{query[:80]}%"
-                for row in conn.execute(
-                    f"SELECT * FROM chunks WHERE text LIKE ? AND ({base_where}) LIMIT 40",
-                    [like, *base_params],
-                ):
-                    consider(row, 0.3)
+            if fts_q:
+                try:
+                    fts_rows = conn.execute(
+                        f"""
+                        SELECT c.*, bm25(chunks_fts) AS rank
+                        FROM chunks_fts
+                        JOIN chunks c ON c.id = chunks_fts.id
+                        WHERE chunks_fts MATCH ?
+                          AND ({base_where})
+                        ORDER BY rank
+                        LIMIT 40
+                        """,
+                        [fts_q, *base_params],
+                    ).fetchall()
+                    for i, row in enumerate(fts_rows):
+                        # bm25 is lower-is-better; invert
+                        rank = float(row["rank"]) if row["rank"] is not None else i
+                        score = 1.0 / (1.0 + max(0.0, rank)) + (0.02 * (40 - i))
+                        consider(row, score)
+                except sqlite3.OperationalError:
+                    fts_q = ""
+            if not fts_q:
+                # Empty / bad FTS — LIKE on content tokens
+                for tok in content_tokens[:6]:
+                    like = f"%{tok}%"
+                    for row in conn.execute(
+                        f"SELECT * FROM chunks WHERE text LIKE ? AND ({base_where}) LIMIT 20",
+                        [like, *base_params],
+                    ):
+                        consider(row, 0.3)
+
+        # Notes often miss FTS when the question is conversational; keyword-scan the matchup.
+        if content_tokens and (main or opponent):
+            note_hits = sum(1 for cid in scores if rows_by_id[cid]["kind"] == "note")
+            if note_hits < 2:
+                for tok in content_tokens[:8]:
+                    like = f"%{tok}%"
+                    for row in conn.execute(
+                        f"SELECT * FROM chunks WHERE kind='note' AND ({base_where}) "
+                        "AND lower(text) LIKE lower(?) LIMIT 20",
+                        [*base_params, like],
+                    ):
+                        consider(row, 0.5)
 
         if use_vectors:
             q_emb = embed_one(query)
@@ -367,20 +458,22 @@ def retrieve(
                 base_params,
             ):
                 consider(row, scores.get(row["id"], 0) + 1.0)
-            try:
-                for row in conn.execute(
-                    """
-                    SELECT c.*, bm25(chunks_fts) AS rank
-                    FROM chunks_fts
-                    JOIN chunks c ON c.id = chunks_fts.id
-                    WHERE c.kind = 'clip' AND chunks_fts MATCH ?
-                    ORDER BY rank LIMIT 10
-                    """,
-                    [_fts_query(query)],
-                ):
-                    consider(row, scores.get(row["id"], 0) + 1.5)
-            except sqlite3.OperationalError:
-                pass
+            clip_q = _fts_query(query)
+            if clip_q:
+                try:
+                    for row in conn.execute(
+                        """
+                        SELECT c.*, bm25(chunks_fts) AS rank
+                        FROM chunks_fts
+                        JOIN chunks c ON c.id = chunks_fts.id
+                        WHERE c.kind = 'clip' AND chunks_fts MATCH ?
+                        ORDER BY rank LIMIT 10
+                        """,
+                        [clip_q],
+                    ):
+                        consider(row, scores.get(row["id"], 0) + 1.5)
+                except sqlite3.OperationalError:
+                    pass
 
         def pin_move(fighter: str | None, terms: list[str], bonus: float = 5.0) -> None:
             if not fighter or not terms:
@@ -420,32 +513,68 @@ def retrieve(
         for cid, score in ordered:
             results.append(_row_to_chunk(rows_by_id[cid], score))
 
-        def ensure_kind(kind: str, predicate) -> None:
+        def ensure_kind(kind: str, predicate, *, front: bool = True) -> None:
             if any(r.kind == kind and predicate(r) for r in results[:k]):
                 return
+            def place(chunk: RetrievedChunk) -> None:
+                if front:
+                    results.insert(0, chunk)
+                else:
+                    results.insert(min(len(results), max(0, k - 1)), chunk)
+
             for r in results[k:]:
                 if r.kind == kind and predicate(r):
-                    results.insert(0, r)
+                    place(r)
                     return
             extra_sql = "1=1"
             extra_params: list[Any] = []
             if kind in ("note", "clip") and main and opponent:
                 extra_sql = "main = ? AND opponent = ?"
                 extra_params = [main, opponent]
+            elif kind == "wiki":
+                fighters = [f for f in (main, opponent) if f]
+                if fighters:
+                    extra_sql = f"fighter_slug IN ({','.join('?' * len(fighters))})"
+                    extra_params = fighters
             for row in conn.execute(
                 f"SELECT * FROM chunks WHERE kind = ? AND ({extra_sql}) LIMIT 80",
                 [kind, *extra_params],
             ):
                 chunk = _row_to_chunk(row, 0.15)
                 if predicate(chunk):
-                    results.insert(0, chunk)
+                    place(chunk)
                     return
 
-        if want_clip:
+        allowed = set(kinds) if kinds else None
+
+        def allow(kind: str) -> bool:
+            return allowed is None or kind in allowed
+
+        if want_clip and allow("clip"):
             ensure_kind("clip", lambda c: bool(c.media_id))
-        if main and opponent:
+        if main and opponent and allow("note"):
             expect = opponent if main == DEFAULT_MAIN else f"{main}--{opponent}"
-            ensure_kind("note", lambda c: c.store_id == expect)
+            ensure_kind(
+                "note",
+                lambda c: c.store_id == expect and len((c.text or "").strip()) >= 24,
+            )
+        if allow("wiki"):
+            for fighter in (opponent, main):
+                if not fighter:
+                    continue
+                ensure_kind(
+                    "wiki",
+                    lambda c, slug=fighter: c.fighter_slug == slug
+                    and "attribute" in (c.heading_path or "").lower()
+                    and len((c.text or "").strip()) >= 40,
+                    front=False,
+                )
+                ensure_kind(
+                    "wiki",
+                    lambda c, slug=fighter: c.fighter_slug == slug
+                    and len((c.text or "").strip()) >= 40,
+                    front=False,
+                )
 
         return results[:k]
     finally:

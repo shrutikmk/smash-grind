@@ -34,7 +34,7 @@ _SLUGIFY = re.compile(r"[^a-z0-9]+")
 @dataclass
 class Chunk:
     id: str
-    kind: str  # note | framedata | clip
+    kind: str  # note | framedata | clip | wiki
     store_id: str | None = None
     main: str | None = None
     opponent: str | None = None
@@ -78,6 +78,31 @@ def _plain(el: Tag | NavigableString | None) -> str:
         return unescape(str(el)).strip()
     text = el.get_text(" ", strip=True)
     return unescape(re.sub(r"\s+", " ", text)).strip()
+
+
+def _split_breaks(el: Tag) -> list[str]:
+    """Discord/TipTap notes often stash one idea per <br> inside a single <p>."""
+    lines: list[str] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        text = unescape(re.sub(r"\s+", " ", " ".join(buf))).strip()
+        buf.clear()
+        if text:
+            lines.append(text)
+
+    for child in el.children:
+        if isinstance(child, Tag) and child.name == "br":
+            flush()
+            continue
+        piece = _plain(child)
+        if piece:
+            buf.append(piece)
+    flush()
+    if lines:
+        return lines
+    whole = _plain(el)
+    return [whole] if whole else []
 
 
 def _heading_path(el: Tag) -> str | None:
@@ -193,16 +218,20 @@ def chunk_html(
                 continue
             break
 
-        heading = _heading_path(el) if el.name not in ("h1", "h2", "h3", "h4") else _plain(el)
-        if el.name in ("h1", "h2", "h3", "h4"):
-            heading = _plain(el)
+        is_heading = el.name in ("h1", "h2", "h3", "h4")
+        heading = _plain(el) if is_heading else _heading_path(el)
+        # Headings are metadata for the following units, not their own notes.
+        line_texts = [] if is_heading else _split_breaks(el)
 
-        if text and len(text) >= 8:
+        for line_i, line in enumerate(line_texts):
+            if not line or len(line) < 8:
+                continue
             payload = {
                 "section": section,
                 "mentions": mentions,
             }
-            cid = f"note:{store_id}:{section}:{vod_id or 'doc'}:p{i}"
+            suffix = f"p{i}" if len(line_texts) == 1 else f"p{i}:l{line_i}"
+            cid = f"note:{store_id}:{section}:{vod_id or 'doc'}:{suffix}"
             chunks.append(
                 Chunk(
                     id=cid,
@@ -212,7 +241,7 @@ def chunk_html(
                     opponent=opponent,
                     vod_id=vod_id,
                     heading_path=heading,
-                    text=text,
+                    text=line,
                     payload_json=json.dumps(payload, ensure_ascii=False),
                     updated_at=updated,
                 )
@@ -272,6 +301,8 @@ def chunk_note_doc(path: Path) -> list[Chunk]:
         return []
     store_id = str(doc.get("id") or path.stem)
     main, opponent = parse_store_id(store_id)
+    if main not in MAINS:
+        return []
     chunks: list[Chunk] = []
     general = doc.get("general") or ""
     if isinstance(general, str):
@@ -491,6 +522,9 @@ def rebuild_index(*, db_path: Path | None = None, include_ufd: bool = True) -> d
             chunks.extend(chunk_note_doc(path))
     if include_ufd:
         chunks.extend(chunk_ufd_moves())
+    from .wiki import chunk_all_wiki
+
+    chunks.extend(chunk_all_wiki())
 
     # Deduplicate by id (last wins)
     by_id: dict[str, Chunk] = {}
@@ -512,6 +546,7 @@ def rebuild_index(*, db_path: Path | None = None, include_ufd: bool = True) -> d
             "note": sum(1 for c in chunks if c.kind == "note"),
             "framedata": sum(1 for c in chunks if c.kind == "framedata"),
             "clip": sum(1 for c in chunks if c.kind == "clip"),
+            "wiki": sum(1 for c in chunks if c.kind == "wiki"),
             "total": len(chunks),
             "embed_ok": embed_available(),
         }
@@ -542,6 +577,37 @@ def reindex_store(store_id: str, *, db_path: Path | None = None) -> dict[str, An
         return {"store_id": store_id, "chunks": len(new_chunks)}
     finally:
         conn.close()
+
+
+def notes_newer_than_index(db_path: Path | None = None) -> bool:
+    """True when data/notes has files written after the last full rebuild."""
+    stats = index_stats(db_path)
+    built = stats.get("built_at")
+    notes_dir = NOTES_DIR
+    if not notes_dir.is_dir():
+        return False
+    note_files = list(notes_dir.glob("*.json"))
+    if not note_files:
+        return False
+    if not stats.get("ok") or not built:
+        return True
+    try:
+        built_ts = datetime.fromisoformat(str(built).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return True
+    return any(path.stat().st_mtime > built_ts + 1.0 for path in note_files)
+
+
+def rebuild_if_stale(*, db_path: Path | None = None) -> dict[str, Any] | None:
+    if not notes_newer_than_index(db_path):
+        return None
+    print("Coach index is older than data/notes; rebuilding…")
+    return rebuild_index(db_path=db_path)
+
+
+def refresh_coach_index(*, db_path: Path | None = None) -> dict[str, Any]:
+    """Full rebuild after bulk note imports that bypass the media-API debounce."""
+    return rebuild_index(db_path=db_path)
 
 
 def index_stats(db_path: Path | None = None) -> dict[str, Any]:

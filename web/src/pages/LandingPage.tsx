@@ -48,6 +48,20 @@ function StatsIcon() {
   );
 }
 
+function SwitchIcon() {
+  return (
+    <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <rect x="6.5" y="9" width="14" height="30" rx="6.5" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="27.5" y="9" width="14" height="30" rx="6.5" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="20.5" y="11.5" width="7" height="25" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="13.5" cy="20.5" r="2.15" fill="currentColor" />
+      <circle cx="34.5" cy="27.5" r="2.15" fill="currentColor" />
+      <circle cx="13.5" cy="31.5" r="1.05" fill="currentColor" />
+      <rect x="32.4" y="16.2" width="4.2" height="4.2" rx="0.6" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
 const DESKS = [
   {
     to: "/notes",
@@ -61,17 +75,25 @@ const DESKS = [
     to: "/b0xx",
     id: "boxx",
     title: "B0XX",
-    body: "Firmware studio — edit macros, build a UF2, flash, and verify on the adapter.",
+    body: "Pick a profile, then edit macros, build a UF2, flash, and verify on the adapter.",
     cta: "Open studio",
     Icon: BoxxIcon,
   },
   {
-    to: "/stats",
-    id: "stats",
+    to: "/practice",
+    id: "practice",
     title: "Practice",
     body: "Sets, placements, and matchups — find where you need to grind harder.",
     cta: "Open desk",
     Icon: StatsIcon,
+  },
+  {
+    to: "/switch",
+    id: "switch",
+    title: "Switch",
+    body: "RCM payload launcher — latest Hekate, the bundled fusee.bin, or your own .bin.",
+    cta: "Open launcher",
+    Icon: SwitchIcon,
   },
 ] as const;
 
@@ -88,25 +110,26 @@ export default function LandingPage() {
       <main className="landing__cards" aria-label="Desks">
         {DESKS.map((desk) => (
           <Link key={desk.id} className={`landing-card landing-card--${desk.id}`} to={desk.to}>
-            <span className="landing-card__watermark" aria-hidden="true">
-              <desk.Icon />
+            <span className="landing-card__face">
+              <span className="landing-card__icon" aria-hidden="true">
+                <desk.Icon />
+              </span>
+              <h2>{desk.title}</h2>
             </span>
-            <span className="landing-card__icon" aria-hidden="true">
-              <desk.Icon />
-            </span>
-            <h2>{desk.title}</h2>
-            <p>{desk.body}</p>
-            <span className="landing-card__cta">
-              {desk.cta}
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+            <span className="landing-card__detail">
+              <p>{desk.body}</p>
+              <span className="landing-card__cta">
+                {desk.cta}
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
             </span>
           </Link>
         ))}

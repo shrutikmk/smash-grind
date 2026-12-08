@@ -15,6 +15,7 @@ import {
   type StartggPlacement,
   type StartggTournament,
 } from "../lib/startgg";
+import TournamentPortal from "./TournamentPortal";
 import "./TournamentRail.css";
 
 const RECENT_VISIBLE = 10;
@@ -77,42 +78,30 @@ function TournamentIcon({ src }: { src: string | null }) {
 function TournamentCard({
   tournament,
   onDismiss,
+  onOpen,
 }: {
   tournament: StartggTournament;
   onDismiss?: () => void;
+  onOpen?: () => void;
 }) {
   const href = tournament.url || (tournament.slug ? `https://www.start.gg/${tournament.slug}` : "");
   const date = formatTournamentDate(tournament.startAt);
+  const openable = Boolean(onOpen);
 
-  return (
-    <li className="tourney-card">
-      {href ? (
-        <a className="tourney-card__icon-hit" href={href} target="_blank" rel="noreferrer">
-          <TournamentIcon src={tournament.imageUrl} />
-        </a>
-      ) : (
-        <TournamentIcon src={tournament.imageUrl} />
-      )}
+  const body = (
+    <>
+      <TournamentIcon src={tournament.imageUrl} />
       <div className="tourney-card__body">
         <div className="tourney-card__row">
-          {href ? (
+          {openable ? (
+            <span className="tourney-card__name">{tournament.name}</span>
+          ) : href ? (
             <a className="tourney-card__name" href={href} target="_blank" rel="noreferrer">
               {tournament.name}
             </a>
           ) : (
             <span className="tourney-card__name">{tournament.name}</span>
           )}
-          {onDismiss ? (
-            <button
-              type="button"
-              className="tourney-card__dismiss"
-              aria-label={`Dismiss ${tournament.name}`}
-              title="Dismiss — show the next event"
-              onClick={onDismiss}
-            >
-              ×
-            </button>
-          ) : null}
         </div>
         {date || tournament.placements.length ? (
           <div className="tourney-card__meta">
@@ -121,6 +110,73 @@ function TournamentCard({
           </div>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <li className={`tourney-card${openable ? " tourney-card--openable" : ""}`}>
+      {openable ? (
+        <button
+          type="button"
+          className="tourney-card__open"
+          onClick={onOpen}
+          aria-label={`Open VOD portal for ${tournament.name}`}
+        >
+          {body}
+        </button>
+      ) : href ? (
+        <>
+          <a className="tourney-card__icon-hit" href={href} target="_blank" rel="noreferrer">
+            <TournamentIcon src={tournament.imageUrl} />
+          </a>
+          <div className="tourney-card__body">
+            <div className="tourney-card__row">
+              <a className="tourney-card__name" href={href} target="_blank" rel="noreferrer">
+                {tournament.name}
+              </a>
+            </div>
+            {date || tournament.placements.length ? (
+              <div className="tourney-card__meta">
+                {date ? <p className="tourney-card__date">{date}</p> : <span />}
+                <PlacementBadges placements={tournament.placements} />
+              </div>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        body
+      )}
+      {(openable || onDismiss) ? (
+        <div className="tourney-card__tools">
+          {openable && href ? (
+            <a
+              className="tourney-card__ext"
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open ${tournament.name} on start.gg`}
+              title="Open on start.gg"
+              onClick={(event) => event.stopPropagation()}
+            >
+              ↗
+            </a>
+          ) : null}
+          {onDismiss ? (
+            <button
+              type="button"
+              className="tourney-card__dismiss"
+              aria-label={`Dismiss ${tournament.name}`}
+              title="Dismiss — show the next event"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDismiss();
+              }}
+            >
+              ×
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -142,6 +198,7 @@ export default function TournamentRail() {
   const [upcoming, setUpcoming] = useState<StartggTournament[]>(cached?.upcoming ?? []);
   const [recent, setRecent] = useState<StartggTournament[]>(cached?.recent ?? []);
   const [dismissed, setDismissed] = useState<string[]>(readDismissedTournamentIds);
+  const [openTournament, setOpenTournament] = useState<StartggTournament | null>(null);
   const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -260,7 +317,7 @@ export default function TournamentRail() {
                 <RefreshIcon />
               </button>
             </div>
-            <p>Last 10 attended — dismiss to queue the next</p>
+            <p>Last 10 attended — open to log VODs</p>
           </header>
           {loading ? (
             <p className="tourney-rail__status">Loading…</p>
@@ -273,12 +330,14 @@ export default function TournamentRail() {
                   key={tournament.id || tournament.slug}
                   tournament={tournament}
                   onDismiss={() => dismiss(tournament)}
+                  onOpen={() => setOpenTournament(tournament)}
                 />
               ))}
             </ul>
           )}
         </section>
       </div>
+      {openTournament ? <TournamentPortal tournament={openTournament} onClose={() => setOpenTournament(null)} /> : null}
     </aside>
   );
 }

@@ -21,6 +21,7 @@ export type CoachCitation = {
   move_name?: string | null;
   heading_path?: string | null;
   vod_id?: string | null;
+  url?: string | null;
 };
 
 export type CoachMessage = {
@@ -138,11 +139,6 @@ export function exampleQuestions(main: string, opponent: string): string[] {
       "How do I punish Falco nair as Terry?",
       "Why is fair OOS bad vs Falco?",
       "Are Falco lasers real chip?",
-    ],
-    "hero--ice-climbers": [
-      "What do I do if I don't have bounce vs Ice Climbers?",
-      "Hero Ice Climbers flowchart Bounce",
-      "Should I play this MU without Acceleratle?",
     ],
     "terry--peach": [
       "Jab into ftilt vs Peach — what's the gap?",

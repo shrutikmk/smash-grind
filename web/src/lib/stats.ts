@@ -1,3 +1,24 @@
+export type VenueFilter = "online" | "offline" | "all";
+
+export type StatsYear = {
+  year: number;
+  sets: number;
+};
+
+export type StatsFilters = {
+  venue?: VenueFilter;
+  year?: number | null;
+  from?: string | null;
+  to?: string | null;
+};
+
+export type StatsVenues = {
+  all: number;
+  online: number;
+  offline: number;
+  unknown: number;
+};
+
 export type CharacterWinrate = {
   slug: string;
   name: string;
@@ -40,6 +61,8 @@ export type StatsSync = {
   currentPage?: number;
   currentTotalPages?: number;
   cache?: { complete: number; pending: number; pages: number };
+  venueBackfill?: "idle" | "running" | "done";
+  venueClassified?: number;
 };
 
 export type StatsPlayer = {
@@ -55,6 +78,12 @@ export type CharacterWinratesPayload = {
   summary: StatsSummary;
   characters: CharacterWinrate[];
   unknown: CharacterWinrate | null;
+  venues?: StatsVenues;
+  years?: StatsYear[];
+  venue?: VenueFilter;
+  year?: number | null;
+  from?: string | null;
+  to?: string | null;
   sync: StatsSync;
   error?: string;
 };
@@ -63,6 +92,22 @@ export type PlayerCharacter = {
   slug: string;
   name: string;
 };
+
+export type PlayerAlt = {
+  id: string;
+  gamerTag: string;
+  prefix: string;
+  name: string;
+};
+
+export function altAccountLabel(alt: PlayerAlt, primaryTag: string): string {
+  const tag = alt.gamerTag.trim();
+  const prefix = alt.prefix.trim();
+  if (tag && tag.toLowerCase() !== primaryTag.trim().toLowerCase()) {
+    return prefix ? `${prefix} | ${tag}` : tag;
+  }
+  return prefix || tag || alt.name || alt.id;
+}
 
 export type PlayerWinrate = {
   id: string;
@@ -77,6 +122,11 @@ export type PlayerWinrate = {
   sets: number;
   winrate: number;
   character: PlayerCharacter | null;
+  /** Saved roster, or the inferred main when you have not edited it. */
+  characters?: PlayerCharacter[];
+  /** Newest set first. */
+  recent?: Array<"W" | "L">;
+  alts?: PlayerAlt[];
 };
 
 export type PlayerWinratesPayload = {
@@ -85,6 +135,12 @@ export type PlayerWinratesPayload = {
   summary: StatsSummary;
   players: PlayerWinrate[];
   pinned: PlayerWinrate[];
+  venues?: StatsVenues;
+  years?: StatsYear[];
+  venue?: VenueFilter;
+  year?: number | null;
+  from?: string | null;
+  to?: string | null;
   sync: StatsSync;
   error?: string;
 };
@@ -107,7 +163,37 @@ export type H2HMatch = {
   meCharacter: PlayerCharacter | null;
   oppCharacter: PlayerCharacter | null;
   opponent?: H2HOpponent | null;
+  online?: boolean | null;
   tournament: { name: string; slug: string; startAt: number; url: string };
+};
+
+export type TournamentSet = H2HMatch & {
+  eventName: string;
+  eventType: number | null;
+  videogameId: string;
+};
+
+export type TournamentSetsPayload = {
+  player: StatsPlayer | null;
+  tournament: {
+    id: string;
+    name: string;
+    slug: string;
+    startAt: number;
+    url: string;
+    online: boolean | null;
+  } | null;
+  matches: TournamentSet[];
+  wins: number;
+  losses: number;
+  sets: number;
+  winrate: number;
+  games: { me: number; opp: number } | null;
+  last5: Array<"W" | "L">;
+  scraped?: number;
+  source?: "cache" | "live";
+  sync: StatsSync;
+  error?: string;
 };
 
 export type H2HPayload = {
@@ -136,8 +222,21 @@ async function readJson<T>(res: Response): Promise<T> {
   return (await res.json().catch(() => ({}))) as T;
 }
 
-export async function fetchCharacterWinrates(): Promise<CharacterWinratesPayload> {
-  const res = await fetch("/api/stats/character-winrates");
+function statsQuery(filters: StatsFilters = {}): string {
+  const params = new URLSearchParams();
+  if (filters.venue && filters.venue !== "all") params.set("venue", filters.venue);
+  if (filters.year) {
+    params.set("year", String(filters.year));
+  } else {
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+  }
+  const q = params.toString();
+  return q ? `?${q}` : "";
+}
+
+export async function fetchCharacterWinrates(filters: StatsFilters = {}): Promise<CharacterWinratesPayload> {
+  const res = await fetch(`/api/stats/character-winrates${statsQuery(filters)}`);
   const body = await readJson<CharacterWinratesPayload>(res);
   if (!res.ok) {
     throw new Error(body.error || `stats failed (${res.status})`);
@@ -154,8 +253,69 @@ export async function fetchStatsSync(): Promise<StatsSync> {
   return body;
 }
 
-export async function fetchPlayerWinrates(): Promise<PlayerWinratesPayload> {
-  const res = await fetch("/api/stats/player-winrates");
+export type ActivityCharacter = {
+  slug: string;
+  name: string;
+};
+
+export type ActivitySet = {
+  id: string;
+  round: string;
+  meWon: boolean;
+  games: { me: number; opp: number } | null;
+  opponent: { id: string; name: string };
+  meCharacter: ActivityCharacter | null;
+  oppCharacter: ActivityCharacter | null;
+};
+
+export type ActivityTournament = {
+  id: string;
+  name: string;
+  startAt: number;
+  imageUrl: string | null;
+  url: string;
+  placement: number | null;
+  numEntrants: number | null;
+  wins: number;
+  losses: number;
+  sets: ActivitySet[];
+};
+
+export type ActivityOpponent = {
+  id: string;
+  name: string;
+  wins: number;
+  losses: number;
+  sets: number;
+  winrate: number;
+  lastAt: number;
+  character: ActivityCharacter | null;
+  meCharacter: ActivityCharacter | null;
+  oppCharacter: ActivityCharacter | null;
+  games: { me: number; opp: number } | null;
+  recent: Array<"W" | "L">;
+};
+
+export type PlacementSync = "idle" | "running" | "done" | "deferred" | "error";
+
+export type ActivityPayload = {
+  tournaments: ActivityTournament[];
+  opponents: ActivityOpponent[];
+  placementSync: PlacementSync;
+  error?: string;
+};
+
+export async function fetchActivity(filters: StatsFilters = {}): Promise<ActivityPayload> {
+  const res = await fetch(`/api/stats/results${statsQuery(filters)}`);
+  const body = await readJson<ActivityPayload>(res);
+  if (!res.ok) {
+    throw new Error(body.error || `results failed (${res.status})`);
+  }
+  return body;
+}
+
+export async function fetchPlayerWinrates(filters: StatsFilters = {}): Promise<PlayerWinratesPayload> {
+  const res = await fetch(`/api/stats/player-winrates${statsQuery(filters)}`);
   const body = await readJson<PlayerWinratesPayload>(res);
   if (!res.ok) {
     throw new Error(body.error || `player stats failed (${res.status})`);
@@ -178,8 +338,8 @@ export type CharacterH2HPayload = {
   error?: string;
 };
 
-export async function fetchPlayerH2H(playerId: string): Promise<H2HPayload> {
-  const res = await fetch(`/api/stats/players/${encodeURIComponent(playerId)}`);
+export async function fetchPlayerH2H(playerId: string, filters: StatsFilters = {}): Promise<H2HPayload> {
+  const res = await fetch(`/api/stats/players/${encodeURIComponent(playerId)}${statsQuery(filters)}`);
   const body = await readJson<H2HPayload>(res);
   if (!res.ok) {
     throw new Error(body.error || `h2h failed (${res.status})`);
@@ -187,13 +347,59 @@ export async function fetchPlayerH2H(playerId: string): Promise<H2HPayload> {
   return body;
 }
 
-export async function fetchCharacterH2H(slug: string): Promise<CharacterH2HPayload> {
-  const res = await fetch(`/api/stats/characters/${encodeURIComponent(slug)}`);
+export async function fetchCharacterH2H(slug: string, filters: StatsFilters = {}): Promise<CharacterH2HPayload> {
+  const res = await fetch(`/api/stats/characters/${encodeURIComponent(slug)}${statsQuery(filters)}`);
   const body = await readJson<CharacterH2HPayload>(res);
   if (!res.ok) {
     throw new Error(body.error || `character h2h failed (${res.status})`);
   }
   return body;
+}
+
+export async function fetchTournamentSets(opts: {
+  id?: string;
+  slug?: string;
+  refresh?: boolean;
+}): Promise<TournamentSetsPayload> {
+  const params = new URLSearchParams();
+  if (opts.id) params.set("id", opts.id);
+  if (opts.slug) params.set("slug", opts.slug);
+  if (opts.refresh) params.set("refresh", "1");
+  const res = await fetch(`/api/stats/tournament-sets?${params}`);
+  const body = await readJson<TournamentSetsPayload>(res);
+  if (!res.ok) {
+    throw new Error(body.error || `tournament sets failed (${res.status})`);
+  }
+  return body;
+}
+
+export async function mergePlayerAlt(primaryId: string, altId: string): Promise<void> {
+  const res = await fetch(`/api/stats/players/${encodeURIComponent(primaryId)}/alts`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ altId }),
+  });
+  const body = await readJson<{ error?: string }>(res);
+  if (!res.ok) throw new Error(body.error || `merge failed (${res.status})`);
+}
+
+export async function splitPlayerAlt(primaryId: string, altId: string): Promise<void> {
+  const res = await fetch(`/api/stats/players/${encodeURIComponent(primaryId)}/alts/${encodeURIComponent(altId)}`, {
+    method: "DELETE",
+  });
+  const body = await readJson<{ error?: string }>(res);
+  if (!res.ok) throw new Error(body.error || `split failed (${res.status})`);
+}
+
+export async function setPlayerCharacters(playerId: string, slugs: string[]): Promise<PlayerCharacter[]> {
+  const res = await fetch(`/api/stats/players/${encodeURIComponent(playerId)}/characters`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slugs }),
+  });
+  const body = await readJson<{ characters?: PlayerCharacter[]; error?: string }>(res);
+  if (!res.ok) throw new Error(body.error || `characters failed (${res.status})`);
+  return body.characters ?? [];
 }
 
 export async function setPlayerPinned(playerId: string, pinned: boolean): Promise<void> {
@@ -208,6 +414,31 @@ export async function setPlayerPinned(playerId: string, pinned: boolean): Promis
   }
 }
 
+let catchupInflight: Promise<void> | null = null;
+let catchupAt = 0;
+
+export function ensureStatsCatchup(): Promise<void> {
+  const now = Date.now();
+  if (catchupInflight) return catchupInflight;
+  if (now - catchupAt < 60_000) return Promise.resolve();
+  catchupAt = now;
+  catchupInflight = fetch("/api/stats/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ catchup: true }),
+  })
+    .then((res) => {
+      if (!res.ok) catchupAt = 0;
+    })
+    .catch(() => {
+      catchupAt = 0;
+    })
+    .finally(() => {
+      catchupInflight = null;
+    });
+  return catchupInflight;
+}
+
 export async function startStatsSync(opts?: { refresh?: boolean; deep?: boolean }): Promise<StatsSync> {
   const res = await fetch("/api/stats/sync", {
     method: "POST",
@@ -219,6 +450,50 @@ export async function startStatsSync(opts?: { refresh?: boolean; deep?: boolean 
     throw new Error(body.error || `sync failed (${res.status})`);
   }
   return body;
+}
+
+export function parseVenue(value: string | null): VenueFilter {
+  if (value === "online" || value === "offline") return value;
+  return "all";
+}
+
+export function parseYearParam(value: string | null): number | null {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 2015 || n > 2100) return null;
+  return n;
+}
+
+export function parseDayParam(value: string | null): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  return value;
+}
+
+export function yearToRange(year: number): { from: string; to: string } {
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
+export function rangeIsYear(from: string | null | undefined, to: string | null | undefined): number | null {
+  const start = String(from || "");
+  const end = String(to || "");
+  const match = /^(\d{4})-01-01$/.exec(start);
+  if (!match || end !== `${match[1]}-12-31`) return null;
+  return Number(match[1]);
+}
+
+export function parseStatsFilters(params: URLSearchParams): StatsFilters {
+  const venue = parseVenue(params.get("venue"));
+  const yearParam = parseYearParam(params.get("year"));
+  let from = parseDayParam(params.get("from"));
+  let to = parseDayParam(params.get("to"));
+  let year = yearParam;
+  if (year) {
+    const range = yearToRange(year);
+    from = range.from;
+    to = range.to;
+  } else {
+    year = rangeIsYear(from, to);
+  }
+  return { venue, year, from, to };
 }
 
 export function formatWinrate(rate: number): string {

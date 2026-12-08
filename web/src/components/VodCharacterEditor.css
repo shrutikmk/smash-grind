@@ -1,0 +1,64 @@
+.vod-chars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.vod-chars__mains {
+  display: flex;
+  gap: 4px;
+}
+
+.vod-chars__mains button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.vod-chars__mains button:hover,
+.vod-chars__mains button.is-on {
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 55%, var(--line));
+}
+
+.vod-chars__mains button.is-on {
+  background: color-mix(in srgb, var(--c1, var(--accent)) 14%, var(--panel));
+}
+
+.vod-chars__mains img {
+  display: block;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.vod-chars__vs {
+  padding-top: 7px;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.62rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.vod-chars__opp {
+  flex: 1;
+  min-width: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

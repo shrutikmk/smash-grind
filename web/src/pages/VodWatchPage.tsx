@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Poin
 import { Link, Navigate, useOutletContext, useParams } from "react-router-dom";
 import NoteEditor from "../components/NoteEditor";
 import VodEmbedPlayer, { type VodEmbedHandle } from "../components/VodEmbedPlayer";
-import { notesFighterPath } from "../data/mains";
+import { notesFighterPath, type MainSlug } from "../data/mains";
 import { getVodNote, setVodNote } from "../lib/notes";
 import { parseVideoUrl } from "../lib/videoEmbed";
 import {
@@ -19,6 +19,7 @@ import { clipVod } from "../lib/vodsApi";
 import type { VodsOutlet } from "./characterOutlet";
 import "./VodsPanel.css";
 
+const ARROW_SEEK_SECONDS = 2.5;
 /** Smash Ultimate and most tournament VODs are 60fps; YouTube steps by the file's rate. */
 const VOD_FPS = 60;
 const VOD_FRAME_DURATION = 1 / VOD_FPS;
@@ -45,7 +46,7 @@ function isTypingTarget(target: EventTarget | null) {
 
 export default function VodWatchPage() {
   const { vodId = "" } = useParams();
-  const { fighter, main, storeId, vods, ensureLocal, toggleDone, removeVideo, setCookiesOpen } =
+  const { fighter, main, storeId, vods, ensureLocal, toggleDone, rename, removeVideo, setCookiesOpen } =
     useOutletContext<VodsOutlet>();
   const vod = vods.find((item) => item.id === vodId) ?? null;
 
@@ -57,10 +58,12 @@ export default function VodWatchPage() {
     <VodWatch
       key={vod.id}
       vod={vod}
+      main={main}
       fighterSlug={storeId}
       preferredSlug={fighter.slug}
       backTo={notesFighterPath(main, fighter.slug, "vods")}
       onToggleDone={() => void toggleDone(vod)}
+      onRename={(title) => rename(vod, title)}
       onRemoveVideo={() => void removeVideo(vod)}
       onRetry={() => void ensureLocal({ ...vod, downloadStatus: "idle" })}
       onCookiesRequired={() => setCookiesOpen(true)}
@@ -70,19 +73,23 @@ export default function VodWatchPage() {
 
 function VodWatch({
   vod,
+  main,
   fighterSlug,
   preferredSlug,
   backTo,
   onToggleDone,
+  onRename,
   onRemoveVideo,
   onRetry,
   onCookiesRequired,
 }: {
   vod: Vod;
+  main: MainSlug;
   fighterSlug: string;
   preferredSlug: string;
   backTo: string;
   onToggleDone: () => void;
+  onRename: (title: string) => void;
   onRemoveVideo: () => void;
   onRetry: () => void;
   onCookiesRequired: () => void;
@@ -120,6 +127,46 @@ function VodWatch({
   const [note, setNote] = useState(() => getVodNote(fighterSlug, vod.id));
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaGen, setMediaGen] = useState(0);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(vod.title);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const titleCancelRef = useRef(false);
+
+  useEffect(() => {
+    if (!editingTitle) return;
+    const input = titleRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [editingTitle]);
+
+  function beginTitleEdit() {
+    titleCancelRef.current = false;
+    setTitleDraft(vod.title);
+    setEditingTitle(true);
+  }
+
+  function cancelTitleEdit() {
+    titleCancelRef.current = true;
+    setTitleDraft(vod.title);
+    setEditingTitle(false);
+  }
+
+  function commitTitleEdit() {
+    if (titleCancelRef.current) {
+      titleCancelRef.current = false;
+      return;
+    }
+    titleCancelRef.current = true;
+    const next = titleDraft.trim();
+    setEditingTitle(false);
+    if (!next || next === vod.title) {
+      setTitleDraft(vod.title);
+      return;
+    }
+    setTitleDraft(next);
+    onRename(next);
+  }
 
   useEffect(() => {
     if (localReady && !useLocal && !watchedEmbedRef.current) {
@@ -189,7 +236,13 @@ function VodWatch({
           },
           onProgress,
         );
-        return { src: media.url };
+        const offset = useLocal ? clipStart : 0;
+        return {
+          src: media.url,
+          originUrl: vod.url,
+          startSeconds: startSec + offset,
+          endSeconds: endSec + offset,
+        };
       } catch (err) {
         if (err && typeof err === "object" && "cookiesRequired" in err && err.cookiesRequired) {
           onCookiesRequired();
@@ -213,6 +266,12 @@ function VodWatch({
     const absolute = embedRef.current?.getCurrentTime();
     if (absolute != null) persistEmbedTime(absolute, true);
     setUseLocal(true);
+  }
+
+  function switchToEmbed() {
+    persistResume(videoRef.current ?? undefined, true);
+    watchedEmbedRef.current = true;
+    setUseLocal(false);
   }
 
   function flushNow() {
@@ -282,8 +341,22 @@ function VodWatch({
     if (!useLocal) return;
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isTypingTarget(event.target)) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const video = videoRef.current;
+        if (!video) return;
+        // Capture phase + stopPropagation so the native <video> controls don't also seek.
+        event.preventDefault();
+        event.stopPropagation();
+        const duration = Number.isFinite(video.duration) ? video.duration : Number.POSITIVE_INFINITY;
+        video.currentTime = Math.min(
+          Math.max(0, video.currentTime + (event.key === "ArrowRight" ? ARROW_SEEK_SECONDS : -ARROW_SEEK_SECONDS)),
+          duration,
+        );
+        return;
+      }
+      if (event.defaultPrevented) return;
       if (event.code !== "Comma" && event.code !== "Period") return;
       event.preventDefault();
       stepFrame(event.code === "Period" ? 1 : -1);
@@ -293,12 +366,12 @@ function VodWatch({
       persistResume(videoRef.current ?? undefined, true);
     }
 
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("visibilitychange", flushResume);
     window.addEventListener("pagehide", flushResume);
     return () => {
       flushResume();
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("visibilitychange", flushResume);
       window.removeEventListener("pagehide", flushResume);
     };
@@ -329,14 +402,42 @@ function VodWatch({
           </Link>
           <div className="vod-watch__title">
             <p className="vods__kicker">{vod.fileRemoved ? "Review" : vod.done ? "Done" : "Watching"}</p>
-            <h2>{vod.title}</h2>
-            {useLocal ? (
-              <p className="vod-player__hint">
-                <kbd>,</kbd> and <kbd>.</kbd>
-              </p>
-            ) : null}
+            <h2>
+              {editingTitle ? (
+                <input
+                  ref={titleRef}
+                  className="vod-watch__title-input"
+                  value={titleDraft}
+                  aria-label="VOD title"
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onBlur={commitTitleEdit}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      commitTitleEdit();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelTitleEdit();
+                    }
+                  }}
+                />
+              ) : (
+                <button type="button" className="vod-watch__title-hit" title="Rename" onClick={beginTitleEdit}>
+                  {vod.title}
+                </button>
+              )}
+            </h2>
           </div>
           <div className="vod-watch__actions">
+            {localReady && canEmbed ? (
+              <button
+                type="button"
+                className="vod-watch__source"
+                onClick={useLocal ? switchToEmbed : switchToLocal}
+              >
+                {useLocal ? "Original player" : "Saved video"}
+              </button>
+            ) : null}
             <label className="vod-watch__done">
               <input
                 type="checkbox"
@@ -527,7 +628,9 @@ function VodWatch({
               placeholder="What happened, what to lab, options you missed…"
               compact
               fighterSlug={preferredSlug}
+              main={main}
               clip={vod.fileRemoved ? undefined : { onClip }}
+              exportOriginUrl={vod.url}
               onChange={(value) => {
                 setNote(value);
                 setVodNote(fighterSlug, vod.id, value);
@@ -570,9 +673,11 @@ function DownloadChip({
         <button type="button" onClick={onRetry}>
           Retry
         </button>
-        <button type="button" onClick={onCookies}>
-          Upload cookies
-        </button>
+        {vod.cookiesRequired ? (
+          <button type="button" onClick={onCookies}>
+            YouTube login
+          </button>
+        ) : null}
       </div>
     );
   }

@@ -1,6 +1,6 @@
 .boxx {
-  min-height: 100vh;
-  background: #000;
+  min-height: calc(100vh - var(--app-bar-h));
+  background: transparent;
   color: var(--ink);
 }
 
@@ -10,18 +10,27 @@
   align-items: flex-end;
   gap: 12px 20px;
   padding: 14px 16px 10px;
-  border-bottom: 1px solid #1c1c1c;
+  border-bottom: 1px solid var(--line);
 }
 
 .boxx__back {
-  color: #d0d4d8;
-  font-size: 0.85rem;
-  letter-spacing: 0.06em;
+  align-self: center;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
+  cursor: pointer;
 }
 
-.boxx__back:hover {
-  color: #fff;
+.boxx__back:hover,
+.boxx__back:focus-visible {
+  color: var(--ink);
+  outline: none;
 }
 
 .boxx__brand {
@@ -32,15 +41,16 @@
   margin: 0;
   font-family: var(--font);
   font-size: 1.15rem;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
+  font-weight: 600;
 }
 
 .boxx__brand p {
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
@@ -51,19 +61,20 @@
 
 .boxx__step {
   padding: 8px 12px;
-  border: 1px solid #2a2a2e;
-  background: #0b0b0d;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--muted);
   font-family: var(--font);
   font-size: 0.72rem;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
+  font-weight: 600;
 }
 
 .boxx__step--on {
-  color: #e8f2fa;
+  color: var(--ink);
   border-color: rgba(142, 180, 212, 0.55);
-  background: #121820;
+  background: var(--soft);
 }
 
 .boxx__main {
@@ -73,16 +84,16 @@
 .boxx__error {
   margin: 0 0 12px;
   padding: 10px 12px;
-  border: 1px solid #5a3030;
-  background: #1a1010;
-  color: #f0c0c0;
+  border: 1px solid var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--loss);
   font-size: 0.85rem;
   white-space: pre-wrap;
 }
 
 .boxx__status {
   margin: 0 0 12px;
-  color: #8eb4d4;
+  color: var(--accent-strong);
   font-size: 0.85rem;
 }
 
@@ -93,8 +104,13 @@
   align-items: start;
 }
 
+.boxx__grid--edit {
+  grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
+}
+
 @media (max-width: 960px) {
-  .boxx__grid {
+  .boxx__grid,
+  .boxx__grid--edit {
     grid-template-columns: 1fr;
   }
 }
@@ -103,8 +119,8 @@
 .boxx__inspector,
 .boxx__panel {
   padding: 14px;
-  border: 1px solid #1e242a;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .boxx__rail-head {
@@ -123,44 +139,9 @@
   margin: 0;
   font-family: var(--font);
   font-size: 0.85rem;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
-}
-
-.boxx__profiles {
-  list-style: none;
-  margin: 0 0 14px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.boxx__profile {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid #1e242a;
-  background: #0a0c0e;
-  color: #c8cdd2;
-  text-align: left;
-  font-size: 0.85rem;
-}
-
-.boxx__profile--on {
-  border-color: rgba(142, 180, 212, 0.5);
-  background: #121820;
-  color: #fff;
-}
-
-.boxx__profile-hold {
-  flex: 0 0 2.2rem;
-  color: #8eb4d4;
-  font-family: var(--font);
-  font-size: 0.72rem;
-  letter-spacing: 0.1em;
+  font-weight: 600;
 }
 
 .boxx__meta {
@@ -177,7 +158,7 @@
   gap: 4px;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
@@ -186,9 +167,9 @@
 .boxx-insp select,
 .boxx-insp__frame select {
   padding: 7px 8px;
-  border: 1px solid #2a2a2e;
+  border: 1px solid var(--line);
   border-radius: 3px;
-  background: #0a0c0e;
+  background: var(--panel);
   color: var(--ink);
   font-size: 0.85rem;
   letter-spacing: 0;
@@ -209,45 +190,71 @@
   margin-top: 8px;
 }
 
+.boxx__actions--pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 0;
+}
+
+.boxx__actions--pair > * {
+  text-align: center;
+}
+
+.boxx__rail .boxx-visual--flush {
+  margin-top: 14px;
+}
+
 .boxx__ghost,
 .boxx__primary {
   padding: 8px 12px;
-  border: 1px solid #2a2a2e;
+  border: 1px solid var(--line);
   background: transparent;
-  color: #c8cdd2;
+  color: var(--muted);
   font-family: var(--font);
   font-size: 0.72rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   text-decoration: none;
+  font-weight: 600;
 }
 
 .boxx__primary {
   border-color: rgba(142, 180, 212, 0.55);
-  background: #152030;
-  color: #e8f2fa;
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 
 .boxx__primary:disabled,
-.boxx__ghost:disabled {
+.boxx__ghost:disabled,
+.boxx__danger:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
+.boxx__danger {
+  padding: 8px 12px;
+  border: 1px solid var(--danger-line);
+  background: transparent;
+  color: var(--loss);
+  font-family: var(--font);
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
 .boxx__health {
   margin: 12px 0 0;
-  color: #5a6570;
+  color: var(--muted);
   font-size: 0.7rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
-.boxx__stage {
-  padding: 24px 20px 28px;
-  border: 1px dashed #2a323a;
-  background:
-    linear-gradient(180deg, rgba(120, 160, 200, 0.06) 0%, transparent 40%),
-    #0a0c0e;
+.boxx__stage--cards {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .boxx__panel--test .boxx-visual {
@@ -257,14 +264,14 @@
 .boxx__olist {
   margin: 0 0 16px;
   padding-left: 1.2rem;
-  color: #c8cdd2;
+  color: var(--muted);
   line-height: 1.55;
   font-size: 0.9rem;
 }
 
 .boxx__olist code {
   font-size: 0.85em;
-  color: #8eb4d4;
+  color: var(--accent-strong);
 }
 
 .boxx__boot {
@@ -273,17 +280,18 @@
   gap: 8px;
   margin: 0 10px 0 0;
   padding: 8px 12px;
-  border: 1px solid #2a2a2e;
-  background: #0b0b0d;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--muted);
   font-family: var(--font);
   font-size: 0.72rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
+  font-weight: 600;
 }
 
 .boxx__boot--on {
-  color: #d5e4f0;
+  color: var(--accent-strong);
   border-color: rgba(142, 180, 212, 0.5);
 }
 
@@ -291,7 +299,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #3a3a40;
+  background: var(--panel);
 }
 
 .boxx__boot--on .boxx__dot {
@@ -310,9 +318,9 @@
 .boxx__pad-dump {
   margin: 14px 0 0;
   padding: 10px 12px;
-  border: 1px solid #1e242a;
-  background: #080a0c;
-  color: #9aa3ad;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
   font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -333,16 +341,17 @@
   grid-template-columns: auto 1fr;
   gap: 6px 8px;
   padding: 8px;
-  border: 1px solid #1e242a;
-  background: #0a0c0e;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .boxx-insp__phase {
   grid-row: 1 / span 2;
   align-self: center;
-  color: #8eb4d4;
+  color: var(--accent-strong);
   font-family: var(--font);
   font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .boxx-insp__digs {
@@ -354,9 +363,9 @@
 
 .boxx-insp__chip {
   padding: 3px 6px;
-  border: 1px solid #2a2a2e;
+  border: 1px solid var(--line);
   background: transparent;
-  color: #7a8490;
+  color: var(--muted);
   font-size: 0.68rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -364,8 +373,8 @@
 
 .boxx-insp__chip--on {
   border-color: rgba(142, 180, 212, 0.55);
-  color: #e8f2fa;
-  background: #152030;
+  color: var(--ink);
+  background: var(--accent-soft);
 }
 
 .boxx-insp__frame > .boxx__ghost {

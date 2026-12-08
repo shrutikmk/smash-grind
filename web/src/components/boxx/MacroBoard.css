@@ -1,0 +1,201 @@
+.macro-board__head,
+.macro-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.macro-board__head h2,
+.macro-card h3 {
+  margin: 0;
+  font-family: var(--font);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.macro-board__head h2 {
+  font-size: 1.15rem;
+}
+
+.macro-board__head p,
+.macro-board__empty,
+.macro-card__hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.macro-board__add,
+.macro-card__text,
+.macro-card__remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.macro-board__add,
+.macro-card__remove {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.macro-board__add {
+  border-color: rgba(142, 180, 212, 0.55);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.macro-card__remove:hover,
+.macro-card__remove:focus-visible {
+  color: var(--loss);
+  border-color: var(--danger-line);
+  outline: none;
+}
+
+.macro-board__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.macro-board__empty {
+  margin-top: 18px;
+  padding: 22px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 22px;
+}
+
+.macro-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, rgba(150, 198, 232, 0.28) 0%, rgba(var(--panel-rgb), 0) 52%),
+    var(--panel);
+  box-shadow: 0 10px 28px rgba(var(--shadow-rgb), 0.06);
+}
+
+.macro-card h3 {
+  font-size: 1.2rem;
+}
+
+.macro-card__trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.macro-card__label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.macro-card select {
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.85rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.macro-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.macro-card__chips:empty {
+  display: none;
+}
+
+.macro-card__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 3px 3px 8px;
+  border: 1px solid rgba(142, 180, 212, 0.55);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.macro-card__chip button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+
+.macro-card__hint--clash {
+  color: var(--loss);
+}
+
+.macro-card__frames {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.macro-card__frame {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.macro-card__frame > span {
+  grid-row: 1 / span 2;
+  align-self: center;
+  color: var(--accent-strong);
+  font-family: var(--font);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.macro-card__inputs {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.macro-card__frame .macro-card__text {
+  grid-column: 2;
+  justify-self: end;
+}

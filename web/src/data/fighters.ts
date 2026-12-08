@@ -238,7 +238,7 @@ const FIGHTER_BASE: Omit<Fighter, "debut">[] = [
     color: "#8a2a2a",
     colorDeep: "#2e0c0c",
     monogram: "BE",
-    aliases: ["Simon", "Richter", "Belmont"],
+    aliases: ["Simon", "Richter", "Belmont", "Simon Belmont", "Richter Belmont"],
     visuals: [
       { slug: "simon", color: "#8a2a2a", colorDeep: "#2e0c0c" },
       { slug: "richter", color: "#3a3a8a", colorDeep: "#101038" },
@@ -251,7 +251,7 @@ const FIGHTER_BASE: Omit<Fighter, "debut">[] = [
   { slug: "joker", name: "Joker", label: "JOKER", series: "Persona", color: "#1a1a1a", colorDeep: "#080808", monogram: "JK" },
   { slug: "hero", name: "Hero", label: "HERO", series: "Dragon Quest", color: "#3a5aaa", colorDeep: "#142448", monogram: "HE" },
   { slug: "banjo-and-kazooie", name: "Banjo & Kazooie", label: "BANJO &\nKAZOOIE", series: "Banjo-Kazooie", color: "#c48a2a", colorDeep: "#4a3010", monogram: "BK" },
-  { slug: "terry", name: "Terry", label: "TERRY", series: "Fatal Fury", color: "#c45a20", colorDeep: "#4a2008", monogram: "TE" },
+  { slug: "terry", name: "Terry", label: "TERRY", series: "Fatal Fury", color: "#b01c2e", colorDeep: "#3a0810", monogram: "TE" },
   { slug: "byleth", name: "Byleth", label: "BYLETH", series: "Fire Emblem", color: "#3a8a6a", colorDeep: "#103828", monogram: "BY" },
   { slug: "min-min", name: "Min Min", label: "MIN MIN", series: "ARMS", color: "#f0a020", colorDeep: "#6a4010", monogram: "MN" },
 

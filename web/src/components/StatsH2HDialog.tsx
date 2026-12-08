@@ -8,6 +8,7 @@ import {
   type CharacterH2HPayload,
   type H2HMatch,
   type H2HPayload,
+  type StatsFilters,
 } from "../lib/stats";
 
 function headSrc(slug: string | undefined): string {
@@ -48,6 +49,7 @@ function SetRow({ match, meName, oppName }: { match: H2HMatch; meName: string; o
           <span>{tourney}</span>
         )}
         {match.round ? <span>{match.round}</span> : null}
+        {match.online === true ? <span>Online</span> : null}
       </div>
       <span className={`h2h-set__score ${match.meWon ? "" : "is-win"}`}>{oppScore ?? (match.meWon ? "L" : "W")}</span>
       <div className="h2h-set__who h2h-set__who--opp">
@@ -70,10 +72,12 @@ function isCharacterH2H(payload: DialogPayload): payload is CharacterH2HPayload 
 export default function StatsH2HDialog({
   playerId,
   characterSlug,
+  filters = {},
   onClose,
 }: {
   playerId?: string;
   characterSlug?: string;
+  filters?: StatsFilters;
   onClose: () => void;
 }) {
   const [payload, setPayload] = useState<DialogPayload | null>(null);
@@ -83,7 +87,11 @@ export default function StatsH2HDialog({
     let cancelled = false;
     setPayload(null);
     setError("");
-    const load = characterSlug ? fetchCharacterH2H(characterSlug) : playerId ? fetchPlayerH2H(playerId) : null;
+    const load = characterSlug
+      ? fetchCharacterH2H(characterSlug, filters)
+      : playerId
+        ? fetchPlayerH2H(playerId, filters)
+        : null;
     if (!load) return;
     load
       .then((next) => {
@@ -95,7 +103,7 @@ export default function StatsH2HDialog({
     return () => {
       cancelled = true;
     };
-  }, [playerId, characterSlug]);
+  }, [playerId, characterSlug, filters.venue, filters.year, filters.from, filters.to]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -107,6 +115,15 @@ export default function StatsH2HDialog({
 
   const meName = payload?.player?.gamerTag || "You";
   const characterMode = Boolean(characterSlug);
+  const filterBits = [
+    filters.venue && filters.venue !== "all" ? filters.venue : "",
+    filters.year
+      ? String(filters.year)
+      : filters.from || filters.to
+        ? [filters.from, filters.to].filter(Boolean).join(" to ")
+        : "",
+  ].filter(Boolean);
+  const filterPhrase = filterBits.join(" ");
   const oppName = payload
     ? isCharacterH2H(payload)
       ? payload.character.name
@@ -186,9 +203,15 @@ export default function StatsH2HDialog({
               </div>
             </div>
             <ol className="h2h__sets">
-              {payload.matches.map((match) => (
-                <SetRow key={match.id} match={match} meName={meName} oppName={oppName} />
-              ))}
+              {payload.matches.length ? (
+                payload.matches.map((match) => (
+                  <SetRow key={match.id} match={match} meName={meName} oppName={oppName} />
+                ))
+              ) : (
+                <li className="h2h__loading">
+                  {filterPhrase ? `No ${filterPhrase} sets in this history.` : "No sets in this history."}
+                </li>
+              )}
             </ol>
           </>
         ) : null}

@@ -1,11 +1,12 @@
 import { fromIndexed, type Sprite } from "./compile";
-import { s } from "./s";
 
 /**
  * Sheet cells that extract wrong — redrawn at banner size.
  * Marth's sheet cell is a Mega Man helmet on a tunic; use a Lucina-style
  * swordsman (same sheet language) with Marth's gold circlet and royal blue.
  * Meta Knight's extract flattens to a 13px smear; redraw from the clean reference.
+ * Wii Fit Trainer's extract is replaced with the clean exercise pose.
+ * Shulk's extract is replaced with a readable Monado stance.
  */
 export const overrides: Record<string, Sprite> = {
   marth: fromIndexed(
@@ -28,28 +29,154 @@ export const overrides: Record<string, Sprite> = {
     ".......01112....\n.......3C0CC0...\n02....566666016.\n023..28C3C6641..\n095..785758681..\n.993.78009413...\n.990.78099486...\n.299.37014868...\n.841656211161...\n.881163906636...\n.765133A06331...\n.117755803301...\n..1407158334499.\n..282111AAB00492\n..067BB602AA129.\n.332BB1186754...\n.63ABB8111122...\n.337B140B1592...\n.6316631B1636.2.\n.5111112.111115.",
     { keepHalo: true },
   ),
-  "meta-knight": s(
+  "meta-knight": fromIndexed(
     "meta-knight",
-    {
-      P: "#5a1078",
-      p: "#c430c8",
-      D: "#2a0838",
-      W: "#f4f4fc",
-      w: "#b8b0c8",
-      Y: "#f0c830",
-      G: "#ececf4",
-    },
+    [
+      "#000000",
+      "#59657e",
+      "#515244",
+      "#381f1d",
+      "#87afb7",
+      "#b0ccce",
+      "#131637",
+      "#263a74",
+      "#6d8c96",
+      "#7f7f65",
+      "#b3a552",
+      "#4558ad",
+      "#a3a390",
+      "#94712e",
+      "#4f1760",
+      "#8b75b1",
+      "#8b478a",
+      "#d8ebeb",
+      "#184cb0",
+      "#e0deac",
+      "#db722b",
+      "#704909",
+      "#c551b5",
+      "#cac876",
+    ],
     `
-WW........Kp.pK......
-WWwK.....KPPPPPK.....
-.WwWK...KPPPPPPPK....
-..WwK..KPPWWWWPPK....
-...WGKKPWYYKYYWwK....
-....GKKPWwwwwwwPK....
-......KKDpPPPPpDK....
-......KD.KPPPK.KDK...
-.......KpK...KpK.....
-.......KKK...KKK.....
+11......................
+CC......................
+CJ1.....78481...........
+1J911..15HHH547BB.......
+7AAA9.1555555H5411......
+9AA9185488888441F9......
+CAA211844444111FF17.....
+12AD9785545549FF92IB....
+.ANA2184545549DD18BI....
+.99A228DC42354038C8IB...
+.72KK38D3LL65C6292267B1.
+.12DD31422145176033067IB
+..7182384444176366333677
+.7621366E2266633322E2727
+122333GMME3333EE22B.121.
+.2276GGGGE33666E671.....
 `,
+    { keepHalo: true },
+  ),
+  "wii-fit-trainer": fromIndexed(
+    "wii-fit-trainer",
+    [
+      "#6b8496",
+      "#6a6c72",
+      "#4d5b73",
+      "#2d2f41",
+      "#8ba7b0",
+      "#364d67",
+      "#dce3e1",
+      "#bbc7cd",
+      "#535157",
+      "#799cc5",
+      "#8f9497",
+      "#91b7cb",
+      "#acabae",
+      "#4b738b",
+      "#4980a9",
+      "#55adcd",
+      "#b6e3f3",
+      "#2494be",
+      "#fffff8",
+      "#346183",
+      "#62bfe1",
+      "#9fc9e0",
+      "#daf9fd",
+    ],
+    `
+....011100....
+...01A1111B...
+...1CI60110...
+...1767A880...
+499066IA82....
+76D07661311...
+C7D.4AA02810..
+A7J9EFGKLC20..
+06BBEKFFE611..
+.040JHHH59B0..
+....4GML0770..
+...2D440072...
+...8333535....
+...853255.....
+...258G251....
+....5384854...
+....223.149...
+....495..490..
+...0901..190..
+.422133330A32A
+`,
+    { keepHalo: true },
+  ),
+  shulk: fromIndexed(
+    "shulk",
+    [
+      "#87535c",
+      "#653842",
+      "#781f29",
+      "#92402d",
+      "#bf3a47",
+      "#bb694c",
+      "#ad5b6c",
+      "#d05f79",
+      "#412328",
+      "#e0bb82",
+      "#f67d9c",
+      "#d59f6c",
+      "#b38b64",
+      "#f7e9b5",
+      "#e34856",
+      "#444f50",
+      "#b71e28",
+      "#62615c",
+      "#876f73",
+      "#595e7f",
+      "#a77489",
+      "#d59b99",
+      "#afa09c",
+    ],
+    `
+...............5C55......
+..............B9999B.....
+.............BDDD99B3....
+............69D9C9BCC....
+44..........0CB53C5B50...
+77GG........0500JCBC30...
+67464G.......0BDDB5220...
+24746434......59913432...
+.2330034EE....201F7418...
+...223443344EE.80F7211...
+.....223030H64881H72F2G0.
+.......224H76011HF0JF2E00
+........27K760351I6J0CK0.
+.........4E662502961001..
+..........2320II1823KL00.
+.............1011670MI01.
+..............010AAA0101.
+...............11AAAAA511
+.............75326AAA7432
+......0188888001881180L03
+`,
+    { keepHalo: true },
   ),
 };

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import BoxxVisual from "../components/boxx/BoxxVisual";
+import MacroBoard from "../components/boxx/MacroBoard";
+import PluginHoldMenu from "../components/boxx/PluginHoldMenu";
+import ProfilePicker, { blankProfileName, holdInUse } from "../components/boxx/ProfilePicker";
 import {
   bootloaderStatus,
   boxxHealth,
@@ -10,20 +12,11 @@ import {
   flashFirmware,
   saveStudio,
 } from "../lib/boxx/api";
-import { litButtonsFromPad, previewBehavior } from "../lib/boxx/preview";
+import { litButtonsFromPad } from "../lib/boxx/preview";
 import {
-  BOXX_BUTTONS,
-  BUTTON_LABELS,
-  DIGITAL_OPTIONS,
-  STICK_OPTIONS,
-  type BehaviorKind,
-  type BoxxButtonId,
-  type ButtonBehavior,
-  type DigitalOut,
-  type LivePadState,
-  type MacroFrame,
-  type PluginHold,
-  type StickOctant,
+  canonicalChord,
+  chordCaption,
+  pluginButtonsOf,
   type StudioDoc,
   type StudioProfile,
 } from "../lib/boxx/types";
@@ -31,53 +24,42 @@ import { useGamecubeAdapter } from "../lib/useGamecubeAdapter";
 import "./BoxxPage.css";
 
 type Step = "edit" | "flash" | "test";
-
-const HOLD_OPTIONS: PluginHold[] = ["y", "x", "z", "ls", "none"];
-
-function modifiedButtons(profile: StudioProfile | undefined): Set<BoxxButtonId> {
-  const set = new Set<BoxxButtonId>();
-  if (!profile) return set;
-  for (const id of BOXX_BUTTONS) {
-    const beh = profile.buttons[id];
-    if (beh && beh.kind !== "default") set.add(id);
-  }
-  return set;
-}
-
-function ensureBehavior(profile: StudioProfile, btn: BoxxButtonId): ButtonBehavior {
-  return profile.buttons[btn] ?? { kind: "default" };
-}
+type Screen = "pick" | "studio";
 
 export default function BoxxPage() {
+  const [screen, setScreen] = useState<Screen>("pick");
   const [step, setStep] = useState<Step>("edit");
   const [studio, setStudio] = useState<StudioDoc | null>(null);
+  const [loading, setLoading] = useState(true);
   const [profileId, setProfileId] = useState<string | null>(null);
-  const [selectedBtn, setSelectedBtn] = useState<BoxxButtonId | null>("ms");
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [health, setHealth] = useState<{ haybox: boolean; pio: boolean; bootloader: boolean } | null>(
     null,
   );
   const [bootMounted, setBootMounted] = useState(false);
-  const [previewPad, setPreviewPad] = useState<LivePadState | null>(null);
 
   const gc = useGamecubeAdapter();
 
   const profile = useMemo(
-    () => studio?.profiles.find((p) => p.id === profileId) ?? studio?.profiles[0] ?? null,
+    () => studio?.profiles.find((p) => p.id === profileId) ?? null,
     [studio, profileId],
   );
 
   const load = useCallback(async () => {
     setError(null);
+    setLoading(true);
     try {
       const [doc, h] = await Promise.all([fetchStudio(), boxxHealth()]);
       setStudio(doc);
       setHealth(h);
-      setProfileId((prev) => prev ?? doc.profiles[0]?.id ?? null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -105,20 +87,6 @@ export default function BoxxPage() {
     };
   }, [step]);
 
-  // Macro preview on selected button (edit step).
-  useEffect(() => {
-    if (step !== "edit" || !profile || !selectedBtn) {
-      setPreviewPad(null);
-      return;
-    }
-    const beh = ensureBehavior(profile, selectedBtn);
-    if (beh.kind !== "holdLoop" && beh.kind !== "oneShot") {
-      setPreviewPad(null);
-      return;
-    }
-    return previewBehavior(beh, (pad) => setPreviewPad(pad));
-  }, [step, profile, selectedBtn, profile?.buttons[selectedBtn ?? "a"]]);
-
   const updateProfile = (next: StudioProfile) => {
     if (!studio) return;
     const profiles = studio.profiles.map((p) => (p.id === next.id ? next : p));
@@ -141,20 +109,97 @@ export default function BoxxPage() {
     }
   };
 
-  const onNewProfile = async () => {
-    const used = new Set((studio?.profiles ?? []).map((p) => p.pluginHold));
-    const free = HOLD_OPTIONS.find((h) => h === "none" || !used.has(h)) ?? "none";
+  const openProfile = (id: string) => {
+    setProfileId(id);
+    setStep("edit");
+    setStatus(null);
+    setConfirmDelete(false);
+    setScreen("studio");
+  };
+
+  const saveDoc = async (next: StudioDoc) => {
     setBusy(true);
     setError(null);
     try {
-      const { studio: next, profile: created } = await createProfile(free);
+      await saveStudio(next);
       setStudio(next);
-      setProfileId(created.id);
-      setStatus(`Created ${created.name}`);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onArchive = async (id: string) => {
+    if (!studio) return;
+    const next: StudioDoc = {
+      ...studio,
+      profiles: studio.profiles.map((item) => (item.id === id ? { ...item, archived: true } : item)),
+    };
+    const ok = await saveDoc(next);
+    if (ok && profileId === id) {
+      setProfileId(null);
+      setConfirmDelete(false);
+      setScreen("pick");
+    }
+  };
+
+  const onRestore = async (id: string) => {
+    if (!studio) return;
+    const target = studio.profiles.find((item) => item.id === id);
+    if (!target) return;
+    if (studio.profiles.filter((item) => !item.archived).length >= 8) {
+      setError("Firmware holds eight active profiles.");
+      return;
+    }
+    const dropHold = holdInUse(target, studio.profiles);
+    const next: StudioDoc = {
+      ...studio,
+      profiles: studio.profiles.map((item) => {
+        if (item.id !== id) return item;
+        const restored: StudioProfile = {
+          ...item,
+          pluginButtons: dropHold ? [] : canonicalChord(pluginButtonsOf(item)),
+        };
+        delete restored.archived;
+        delete restored.pluginHold;
+        return restored;
+      }),
+    };
+    await saveDoc(next);
+  };
+
+  const onDelete = async (id: string) => {
+    if (!studio) return;
+    const next: StudioDoc = {
+      ...studio,
+      profiles: studio.profiles.filter((item) => item.id !== id),
+    };
+    const ok = await saveDoc(next);
+    if (!ok) return;
+    setConfirmDelete(false);
+    if (profileId === id) {
+      setProfileId(null);
+      setScreen("pick");
+    }
+  };
+
+  const onCreateBlank = async () => {
+    const profiles = studio?.profiles ?? [];
+    setBusy(true);
+    setCreating(true);
+    setError(null);
+    try {
+      const { studio: next, profile: created } = await createProfile(blankProfileName(profiles));
+      setStudio(next);
+      openProfile(created.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setCreating(false);
     }
   };
 
@@ -192,44 +237,33 @@ export default function BoxxPage() {
     }
   };
 
-  const setButtonBehavior = (btn: BoxxButtonId, beh: ButtonBehavior | null) => {
-    if (!profile) return;
-    const buttons = { ...profile.buttons };
-    if (!beh || beh.kind === "default") {
-      delete buttons[btn];
-    } else {
-      buttons[btn] = beh;
-    }
-    updateProfile({ ...profile, buttons });
-  };
-
-  const lit =
-    step === "test" && gc.pad
-      ? litButtonsFromPad(gc.pad)
-      : step === "edit" && previewPad
-        ? litButtonsFromPad(previewPad)
-        : selectedBtn
-          ? new Set<BoxxButtonId>([selectedBtn])
-          : new Set<BoxxButtonId>();
-
-  const stick =
-    step === "test" && gc.pad
-      ? { x: gc.pad.stickX, y: gc.pad.stickY }
-      : previewPad
-        ? { x: previewPad.stickX, y: previewPad.stickY }
-        : null;
-  const cStick =
-    step === "test" && gc.pad ? { x: gc.pad.cStickX, y: gc.pad.cStickY } : null;
+  if (screen === "pick") {
+    return (
+      <ProfilePicker
+        profiles={studio?.profiles ?? []}
+        loading={loading}
+        error={error}
+        busy={busy}
+        creating={creating}
+        onOpen={openProfile}
+        onCreateBlank={() => void onCreateBlank()}
+        onArchive={(id) => void onArchive(id)}
+        onRestore={(id) => void onRestore(id)}
+        onDelete={(id) => void onDelete(id)}
+        onRetry={() => void load()}
+      />
+    );
+  }
 
   return (
     <div className="boxx">
       <header className="boxx__bar">
-        <Link className="boxx__back" to="/">
-          ← Home
-        </Link>
+        <button type="button" className="boxx__back" onClick={() => setScreen("pick")}>
+          ← Profiles
+        </button>
         <div className="boxx__brand">
-          <h1>B0XX</h1>
-          <p>firmware studio</p>
+          <h1>{profile?.name ?? "B0XX"}</h1>
+          <p>{profile ? chordCaption(pluginButtonsOf(profile)) : "firmware studio"}</p>
         </div>
         <nav className="boxx__steps" aria-label="Studio steps">
           {(
@@ -256,28 +290,8 @@ export default function BoxxPage() {
         {status ? <p className="boxx__status">{status}</p> : null}
 
         {step === "edit" ? (
-          <div className="boxx__grid">
+          <div className="boxx__grid boxx__grid--edit">
             <aside className="boxx__rail">
-              <div className="boxx__rail-head">
-                <h2>Profiles</h2>
-                <button type="button" className="boxx__ghost" onClick={() => void onNewProfile()} disabled={busy}>
-                  + New
-                </button>
-              </div>
-              <ul className="boxx__profiles">
-                {(studio?.profiles ?? []).map((p) => (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      className={`boxx__profile ${p.id === profile?.id ? "boxx__profile--on" : ""}`}
-                      onClick={() => setProfileId(p.id)}
-                    >
-                      <span className="boxx__profile-hold">{p.pluginHold === "none" ? "—" : p.pluginHold.toUpperCase()}</span>
-                      <span>{p.name}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
               {profile ? (
                 <div className="boxx__meta">
                   <label>
@@ -287,27 +301,41 @@ export default function BoxxPage() {
                       onChange={(e) => updateProfile({ ...profile, name: e.target.value })}
                     />
                   </label>
-                  <label>
-                    Plugin hold
-                    <select
-                      value={profile.pluginHold}
-                      onChange={(e) =>
-                        updateProfile({ ...profile, pluginHold: e.target.value as PluginHold })
-                      }
-                    >
-                      {HOLD_OPTIONS.map((h) => (
-                        <option key={h} value={h}>
-                          {h === "none" ? "none (runtime only)" : `Hold ${h.toUpperCase()}`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <PluginHoldMenu
+                    buttons={pluginButtonsOf(profile)}
+                    others={(studio?.profiles ?? []).filter((item) => item.id !== profile.id)}
+                    onChange={(buttons) => {
+                      const next: StudioProfile = { ...profile, pluginButtons: buttons };
+                      delete next.pluginHold;
+                      updateProfile(next);
+                    }}
+                  />
                   <p className="boxx__hint">
-                    New profiles default to Rivals of Aether / Generic. Edit buttons for macros &amp; remaps.
+                    Buttons without a macro card keep the stock RoA layout.
                   </p>
+                  {confirmDelete ? <p className="boxx__hint">Delete this profile? Its macros are removed.</p> : null}
                 </div>
               ) : null}
-              <div className="boxx__actions">
+              <div className="boxx__actions boxx__actions--pair">
+                {confirmDelete ? (
+                  <>
+                    <button key="confirm-delete" type="button" className="boxx__danger" onClick={() => profile && void onDelete(profile.id)} disabled={busy || !profile}>
+                      Delete
+                    </button>
+                    <button key="keep" type="button" className="boxx__ghost" onClick={() => setConfirmDelete(false)} disabled={busy}>
+                      Keep
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button key="archive" type="button" className="boxx__ghost" onClick={() => profile && void onArchive(profile.id)} disabled={busy || !profile}>
+                      Archive
+                    </button>
+                    <button key="ask-delete" type="button" className="boxx__danger" onClick={() => setConfirmDelete(true)} disabled={busy || !profile}>
+                      Delete
+                    </button>
+                  </>
+                )}
                 <button type="button" className="boxx__ghost" onClick={() => void persist()} disabled={busy}>
                   Save
                 </button>
@@ -315,6 +343,7 @@ export default function BoxxPage() {
                   Build UF2
                 </button>
               </div>
+              {profile ? <BoxxVisual flush lit={pluginButtonsOf(profile)} /> : null}
               {health ? (
                 <p className="boxx__health">
                   HayBox {health.haybox ? "ok" : "missing"} · pio {health.pio ? "ok" : "missing"}
@@ -322,27 +351,13 @@ export default function BoxxPage() {
               ) : null}
             </aside>
 
-            <section className="boxx__stage">
-              <BoxxVisual
-                selected={selectedBtn}
-                lit={lit}
-                modified={modifiedButtons(profile ?? undefined)}
-                stick={stick}
-                onSelect={setSelectedBtn}
-              />
-            </section>
-
-            <aside className="boxx__inspector">
-              {profile && selectedBtn ? (
-                <ButtonInspector
-                  buttonId={selectedBtn}
-                  behavior={ensureBehavior(profile, selectedBtn)}
-                  onChange={(beh) => setButtonBehavior(selectedBtn, beh)}
-                />
-              ) : (
-                <p className="boxx__hint">Select a button on the box.</p>
-              )}
-            </aside>
+            {profile ? (
+              <section className="boxx__stage boxx__stage--cards">
+                <MacroBoard profile={profile} onChange={updateProfile} />
+              </section>
+            ) : (
+              <p className="boxx__hint">This profile is missing.</p>
+            )}
           </div>
         ) : null}
 
@@ -410,7 +425,11 @@ export default function BoxxPage() {
                 </button>
               ) : null}
             </div>
-            <BoxxVisual lit={lit} stick={stick} cStick={cStick} />
+            <BoxxVisual
+              lit={gc.pad ? litButtonsFromPad(gc.pad) : undefined}
+              stick={gc.pad ? { x: gc.pad.stickX, y: gc.pad.stickY } : null}
+              cStick={gc.pad ? { x: gc.pad.cStickX, y: gc.pad.cStickY } : null}
+            />
             {gc.pad ? (
               <pre className="boxx__pad-dump">
                 stick {gc.pad.stickX},{gc.pad.stickY} · c {gc.pad.cStickX},{gc.pad.cStickY} · L{gc.pad.triggerL} R
@@ -433,143 +452,6 @@ export default function BoxxPage() {
           </section>
         ) : null}
       </main>
-    </div>
-  );
-}
-
-function ButtonInspector({
-  buttonId,
-  behavior,
-  onChange,
-}: {
-  buttonId: BoxxButtonId;
-  behavior: ButtonBehavior;
-  onChange: (beh: ButtonBehavior | null) => void;
-}) {
-  const kind = behavior.kind;
-  const frames = behavior.frames ?? [];
-
-  const setKind = (next: BehaviorKind) => {
-    if (next === "default") {
-      onChange(null);
-      return;
-    }
-    if (next === "remap") {
-      onChange({ kind: "remap", remapTo: behavior.remapTo ?? "a" });
-      return;
-    }
-    onChange({
-      kind: next,
-      frames:
-        frames.length > 0
-          ? frames
-          : [{ stick: "neutral", digital: [] }],
-    });
-  };
-
-  const updateFrame = (index: number, frame: MacroFrame) => {
-    const next = frames.slice();
-    next[index] = frame;
-    onChange({ ...behavior, kind, frames: next });
-  };
-
-  const addFrame = () => {
-    onChange({
-      ...behavior,
-      kind: kind === "default" ? "holdLoop" : kind,
-      frames: [...frames, { stick: "neutral", digital: [] }],
-    });
-  };
-
-  const removeFrame = (index: number) => {
-    const next = frames.filter((_, i) => i !== index);
-    onChange({ ...behavior, frames: next });
-  };
-
-  return (
-    <div className="boxx-insp">
-      <h2>{BUTTON_LABELS[buttonId]}</h2>
-      <label>
-        Behavior
-        <select value={kind} onChange={(e) => setKind(e.target.value as BehaviorKind)}>
-          <option value="default">Default (RoA / Generic)</option>
-          <option value="remap">Remap</option>
-          <option value="holdLoop">Hold loop (60 Hz)</option>
-          <option value="oneShot">One-shot</option>
-        </select>
-      </label>
-
-      {kind === "remap" ? (
-        <label>
-          Remap to
-          <select
-            value={behavior.remapTo ?? "a"}
-            onChange={(e) => onChange({ kind: "remap", remapTo: e.target.value as DigitalOut })}
-          >
-            {DIGITAL_OPTIONS.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-
-      {kind === "holdLoop" || kind === "oneShot" ? (
-        <div className="boxx-insp__frames">
-          <div className="boxx__rail-head">
-            <h3>Frames</h3>
-            <button type="button" className="boxx__ghost" onClick={addFrame}>
-              + Frame
-            </button>
-          </div>
-          {frames.map((fr, i) => (
-            <div key={i} className="boxx-insp__frame">
-              <span className="boxx-insp__phase">F{i + 1}</span>
-              <select
-                value={fr.stick}
-                onChange={(e) =>
-                  updateFrame(i, { ...fr, stick: e.target.value as StickOctant })
-                }
-              >
-                {STICK_OPTIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-              <div className="boxx-insp__digs">
-                {DIGITAL_OPTIONS.map((d) => {
-                  const on = fr.digital.includes(d);
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      className={`boxx-insp__chip ${on ? "boxx-insp__chip--on" : ""}`}
-                      onClick={() => {
-                        const digital = on ? fr.digital.filter((x) => x !== d) : [...fr.digital, d];
-                        updateFrame(i, { ...fr, digital });
-                      }}
-                    >
-                      {d}
-                    </button>
-                  );
-                })}
-              </div>
-              <button type="button" className="boxx__ghost" onClick={() => removeFrame(i)}>
-                ✕
-              </button>
-            </div>
-          ))}
-          <p className="boxx__hint">
-            {kind === "holdLoop"
-              ? "Loops while held; release stops immediately."
-              : "Plays once on press; release before re-trigger."}
-          </p>
-        </div>
-      ) : (
-        <p className="boxx__hint">Uses stock RoA digital map and MX/MY tilt angles.</p>
-      )}
     </div>
   );
 }

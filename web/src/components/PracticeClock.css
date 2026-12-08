@@ -1,0 +1,97 @@
+/* Sits in the mains row: icon, then this timer, then the name. */
+.mode-rail__row > .practice-clock {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+}
+
+.practice-clock {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+}
+
+.practice-clock.is-running {
+  color: var(--mode-c, var(--accent));
+}
+
+.practice-clock.is-paused:not(.is-idle),
+.practice-clock.is-editing,
+.practice-clock.is-done {
+  color: var(--ink);
+}
+
+.practice-clock__controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+}
+
+.practice-clock__btn {
+  width: 1.35rem;
+  height: 1.35rem;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 0.68rem;
+  line-height: 1;
+}
+
+.practice-clock__btn:hover {
+  background: rgba(var(--wash-rgb), 0.16);
+  color: var(--ink);
+}
+
+.practice-clock__btn:focus-visible {
+  outline: 2px solid var(--mode-c, var(--accent));
+  outline-offset: 1px;
+}
+
+.practice-clock__time {
+  box-sizing: content-box;
+  width: 8.2ch;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 1px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  text-align: center;
+  outline: none;
+  cursor: text;
+}
+
+.practice-clock__time:hover,
+.practice-clock.is-editing .practice-clock__time {
+  background: rgba(var(--wash-rgb), 0.12);
+}
+
+.practice-clock.is-editing .practice-clock__time {
+  box-shadow: inset 0 0 0 1px var(--mode-c, var(--accent));
+  color: var(--mode-c, var(--accent));
+}
+
+.practice-clock__time:focus-visible {
+  outline: none;
+}

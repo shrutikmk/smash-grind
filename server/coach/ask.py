@@ -47,6 +47,8 @@ def format_context(chunks: list[RetrievedChunk], *, max_chars: int = MAX_RETRIEV
             block = f"<<<NOTE>>>\n{block}\n<<<END>>>"
         elif c.kind == "framedata":
             block = f"<<<UFD>>>\n{block}\n<<<END>>>"
+        elif c.kind == "wiki":
+            block = f"<<<WIKI>>>\n{block}\n<<<END>>>"
         if used + len(block) > max_chars:
             break
         parts.append(block)
@@ -96,8 +98,10 @@ def _run_tool_rounds(
     usage: dict[str, int],
     tool_calls_log: list[dict[str, Any]],
     on_tool=None,
+    tools: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Mutate messages through tool rounds. Returns messages ready for final answer."""
+    specs = tools if tools is not None else TOOL_SPECS
     for _ in range(MAX_TOOL_ROUNDS):
         data = chat_completion(
             client,
@@ -108,7 +112,7 @@ def _run_tool_rounds(
             top_p=QWEN_INSTRUCT_TOP_P,
             max_tokens=1024,
             timeout_sec=ASK_TIMEOUT_SEC,
-            tools=TOOL_SPECS,
+            tools=specs,
             tool_choice="auto",
         )
         u = _usage_from_response(data)
@@ -164,7 +168,7 @@ def ask(
     t0 = time.perf_counter()
     trace_id = new_trace_id()
     metrics.incr("asks")
-    chunks = retrieve(query, main=main, opponent=opponent, k=8)
+    chunks = retrieve(query, main=main, opponent=opponent, k=10)
     if not chunks:
         metrics.incr("empty_retrieves")
     metrics.note_chunks([c.kind for c in chunks])
@@ -276,6 +280,7 @@ def ask(
 
 
 def _citation(c: RetrievedChunk) -> dict[str, Any]:
+    payload = c.payload or {}
     return {
         "id": c.id,
         "kind": c.kind,
@@ -286,6 +291,7 @@ def _citation(c: RetrievedChunk) -> dict[str, Any]:
         "move_name": c.move_name,
         "heading_path": c.heading_path,
         "vod_id": c.vod_id,
+        "url": payload.get("url"),
     }
 
 
@@ -299,7 +305,7 @@ def ask_stream_events(
     t0 = time.perf_counter()
     trace_id = new_trace_id()
     metrics.incr("asks")
-    chunks = retrieve(query, main=main, opponent=opponent, k=8)
+    chunks = retrieve(query, main=main, opponent=opponent, k=10)
     if not chunks:
         metrics.incr("empty_retrieves")
     metrics.note_chunks([c.kind for c in chunks])

@@ -144,7 +144,9 @@ export async function fetchVodInfo(url: string): Promise<VodInfo> {
   return data;
 }
 
-export async function startVodDownload(body: {
+const pendingStarts = new Map<string, Promise<{ job_id: string; id: string }>>();
+
+async function startVodDownloadRequest(body: {
   id: string;
   url: string;
   title: string;
@@ -167,6 +169,24 @@ export async function startVodDownload(body: {
   return data;
 }
 
+export async function startVodDownload(body: {
+  id: string;
+  url: string;
+  title: string;
+  start: string;
+  end: string;
+}): Promise<{ job_id: string; id: string }> {
+  const pending = pendingStarts.get(body.id);
+  if (pending) return pending;
+  const request = startVodDownloadRequest(body);
+  pendingStarts.set(body.id, request);
+  try {
+    return await request;
+  } finally {
+    if (pendingStarts.get(body.id) === request) pendingStarts.delete(body.id);
+  }
+}
+
 export function watchVodDownload(
   jobId: string,
   onEvent: (event: DownloadEvent) => void,
@@ -175,6 +195,144 @@ export function watchVodDownload(
   source.onmessage = (message) => {
     try {
       onEvent(JSON.parse(message.data) as DownloadEvent);
+    } catch {
+      /* ignore malformed events */
+    }
+  };
+  source.onerror = () => {
+    source.close();
+  };
+  return () => source.close();
+}
+
+export type StockTake = {
+  index: number;
+  t: number;
+  clock: string;
+  side: "left" | "right";
+  from_count: number;
+  to_count: number;
+  source?: "hud" | "overlay" | "both";
+  confirmed?: boolean;
+};
+
+export type AnalyzedGame = {
+  index: number;
+  t_start: number;
+  clock_start: string;
+  t_end: number | null;
+  clock_end: string | null;
+  open: boolean;
+  left: string | null;
+  right: string | null;
+  left_name: string | null;
+  right_name: string | null;
+  left_form: string | null;
+  right_form: string | null;
+  left_form_name: string | null;
+  right_form_name: string | null;
+  left_confidence: number;
+  right_confidence: number;
+  matchup: string;
+};
+
+export type AnalyzeEvent = DownloadEvent & {
+  stage?: string;
+  clock?: string;
+  in_game?: boolean;
+  left?: number;
+  right?: number;
+  left_note?: string;
+  right_note?: string;
+  left_fighter?: string | null;
+  right_fighter?: string | null;
+  left_name?: string | null;
+  right_name?: string | null;
+  left_form?: string | null;
+  right_form?: string | null;
+  left_form_name?: string | null;
+  right_form_name?: string | null;
+  left_confidence?: number;
+  right_confidence?: number;
+  matchup?: string | null;
+  overlay_visible?: boolean;
+  overlay_left?: number | null;
+  overlay_right?: number | null;
+  overlay_note?: string;
+  preview_seq?: number;
+  side?: "left" | "right";
+  from_count?: number;
+  to_count?: number;
+  source?: "hud" | "overlay" | "both";
+  confirmed?: boolean;
+  t?: number;
+  t_start?: number;
+  clock_start?: string;
+  t_end?: number | null;
+  clock_end?: string | null;
+  open?: boolean;
+  takes?: StockTake[];
+  games?: AnalyzedGame[];
+  title?: string;
+  platform?: string;
+  duration_label?: string;
+  total?: number;
+  command?: string;
+  path?: string;
+  video_url?: string;
+};
+
+export type LocalVideoFile = {
+  kind: "vod" | "analyze" | "media" | "clip";
+  id: string;
+  title: string;
+  name: string;
+  size: number;
+  mtime: number;
+  group: string;
+};
+
+export type AnalyzeSource =
+  | { url: string }
+  | { kind: LocalVideoFile["kind"]; fileId: string; title?: string };
+
+export async function fetchLocalVideos(): Promise<LocalVideoFile[]> {
+  const res = await fetch("/api/vods/local");
+  const data = (await res.json().catch(() => ({}))) as { files?: LocalVideoFile[] };
+  if (!res.ok || !Array.isArray(data.files)) return [];
+  return data.files;
+}
+
+export async function startStockAnalyze(source: AnalyzeSource): Promise<{ job_id: string; reused: boolean }> {
+  const body =
+    "url" in source
+      ? { url: source.url }
+      : { kind: source.kind, file_id: source.fileId, title: source.title ?? "" };
+  const res = await fetch("/api/vods/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as { job_id?: string; reused?: boolean } & ApiErrorBody;
+  if (!res.ok || !data.job_id) {
+    const error = new Error(apiMessage(data, res.status === 502 ? "VOD service is down" : "Analyze failed to start")) as Error & {
+      cookiesRequired?: boolean;
+    };
+    error.cookiesRequired = apiCookiesRequired(data);
+    throw error;
+  }
+  return { job_id: data.job_id, reused: Boolean(data.reused) };
+}
+
+export async function cancelStockAnalyze(jobId: string): Promise<void> {
+  await fetch(`/api/vods/analyze/${jobId}/cancel`, { method: "POST" });
+}
+
+export function watchStockAnalyze(jobId: string, onEvent: (event: AnalyzeEvent) => void): () => void {
+  const source = new EventSource(`/api/vods/analyze/${jobId}/events`);
+  source.onmessage = (message) => {
+    try {
+      onEvent(JSON.parse(message.data) as AnalyzeEvent);
     } catch {
       /* ignore malformed events */
     }
@@ -213,7 +371,24 @@ export type YoutubeCookiesStatus = {
   configured: boolean;
   path?: string | null;
   source?: "smash-grind" | "video-scraper" | "custom" | null;
+  auto_enabled?: boolean;
+  login_profile?: boolean;
+  anonymous_ok?: boolean;
+  browsers?: string[];
+  last_browser?: string | null;
+  last_error?: string | null;
 };
+
+export async function connectYoutubeAccount(): Promise<void> {
+  const res = await fetch("/api/vods/youtube/cookies/connect", { method: "POST" });
+  if (!res.ok) throw new Error("Could not open Chrome for YouTube sign-in.");
+}
+
+export async function refreshYoutubeCookiesFromBrowser(): Promise<YoutubeCookiesStatus & { ok: boolean }> {
+  const res = await fetch("/api/vods/youtube/cookies/refresh", { method: "POST" });
+  if (!res.ok) return { ok: false, configured: false, last_error: "Refresh request failed." };
+  return (await res.json()) as YoutubeCookiesStatus & { ok: boolean };
+}
 
 export async function fetchYoutubeCookiesStatus(): Promise<YoutubeCookiesStatus> {
   const res = await fetch("/api/vods/youtube/cookies/status");

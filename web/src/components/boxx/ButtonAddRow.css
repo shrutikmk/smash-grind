@@ -1,0 +1,40 @@
+.button-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.button-add select {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.85rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.button-add button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.button-add button:disabled,
+.button-add select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

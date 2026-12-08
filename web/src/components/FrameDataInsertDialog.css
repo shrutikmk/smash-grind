@@ -25,7 +25,7 @@
 }
 
 .framedata-dialog__back:hover {
-  color: #fff;
+  color: var(--ink);
 }
 
 .framedata-dialog__forms {
@@ -36,16 +36,16 @@
 
 .framedata-dialog__forms button {
   padding: 4px 8px;
-  border: 1px solid #2a2a2a;
+  border: 1px solid var(--line);
   background: transparent;
-  color: #c8cdd2;
+  color: var(--muted);
   font-size: 0.75rem;
 }
 
 .framedata-dialog__forms button.is-active,
 .framedata-dialog__forms button:hover {
   border-color: var(--c1, var(--accent));
-  color: #fff;
+  color: var(--ink);
 }
 
 .framedata-dialog__list {
@@ -54,8 +54,8 @@
   max-height: 42vh;
   overflow: auto;
   margin: 0 0 12px;
-  border: 1px solid #222;
-  background: #0c0c0c;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .framedata-dialog__list button {
@@ -65,7 +65,7 @@
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-bottom: 1px solid #1a1c1e;
+  border-bottom: 1px solid var(--line);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -77,7 +77,7 @@
 
 .framedata-dialog__list button.is-active,
 .framedata-dialog__list button:hover {
-  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, #101214);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, var(--panel));
 }
 
 .framedata-dialog__list img {
@@ -85,7 +85,7 @@
   width: 36px;
   height: 36px;
   object-fit: contain;
-  background: #08090b;
+  background: var(--panel);
 }
 
 .framedata-dialog__list span {

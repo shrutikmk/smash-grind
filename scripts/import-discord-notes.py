@@ -8,8 +8,9 @@ id. Images and uploaded clips land in data/media/.
 Setup:
   1. https://discord.com/developers/applications → New Application → Bot
   2. Privileged Gateway Intents: enable Message Content Intent
-  3. Invite the bot (View Channel + Read Message History):
-       https://discord.com/oauth2/authorize?client_id=APP_ID&permissions=66560&scope=bot
+  3. Invite the bot (Manage Channels, Send Messages, Attach Files,
+     View Channel, Read Message History):
+       https://discord.com/oauth2/authorize?client_id=APP_ID&permissions=2252109051456528&scope=bot
   4. Discord → Settings → Advanced → Developer Mode
      Right-click the server → Copy Server ID
   5. Put DISCORD_BOT_TOKEN and DISCORD_GUILD_ID in .env
@@ -106,9 +107,11 @@ Create a bot (one-time), then invite it to the notes server.
 1. Open https://discord.com/developers/applications
 2. New Application → Bot → Reset Token. Copy it into .env as DISCORD_BOT_TOKEN
 3. Bot → Privileged Gateway Intents → enable Message Content Intent → Save
-4. OAuth2 → copy Application ID. Invite with View Channel + Read Message History:
+4. OAuth2 → copy Application ID. Invite with Manage Channels, Manage Messages,
+   Pin Messages, Send Messages, Attach Files, View Channel, Read Message
+   History, and Create Public Threads:
 
-   https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&permissions=66560&scope=bot
+   https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&permissions=2252109051456528&scope=bot
 
 5. Discord Settings → Advanced → Developer Mode
    Right-click the server → Copy Server ID → DISCORD_GUILD_ID in .env
@@ -403,6 +406,11 @@ async def import_guild(client, args, mapping: dict[str, str], only: set[str], gu
         totals["fighters"] += 1
 
     save_state(state)
+    if totals["fighters"]:
+        from server.coach.index import refresh_coach_index
+
+        counts = refresh_coach_index()
+        print(f"Coach index rebuilt: {counts.get('note', 0)} note chunks.")
     print(
         f"Done. {totals['fighters']} notes updated, {totals['messages']} messages imported.\n"
         "Close the Smash Grind tab (or restart the stack) and reopen so the browser loads data/notes/."

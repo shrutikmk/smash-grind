@@ -15,7 +15,7 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
@@ -25,28 +25,29 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1;
+  font-weight: 600;
 }
 
 .stages__lede {
   margin: 0;
   max-width: 40rem;
-  color: #c8cdd2;
+  color: var(--muted);
   line-height: 1.5;
 }
 
 .stages__reset {
   flex: 0 0 auto;
   padding: 8px 12px;
-  border: 1px solid #3a3a3a;
-  background: rgba(0, 0, 0, 0.25);
-  color: #fff;
-  letter-spacing: 0.08em;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  letter-spacing: 0.012em;
   text-transform: uppercase;
   font-size: 0.78rem;
 }
 
 .stages__reset:hover {
-  border-color: #fff;
+  border-color: var(--ink);
 }
 
 .stages__strip {
@@ -63,11 +64,11 @@
   align-items: center;
   gap: 6px;
   padding: 5px 8px;
-  border: 1px solid #222;
-  background: #0d0f12;
-  color: #c8cdd2;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
@@ -75,6 +76,7 @@
   color: var(--c1, var(--accent));
   font-family: var(--font);
   font-size: 0.85rem;
+  font-weight: 600;
 }
 
 .stages__list {
@@ -90,18 +92,18 @@
   grid-template-columns: 48px minmax(132px, 220px) minmax(0, 1fr) auto auto;
   align-items: stretch;
   gap: 0;
-  border: 1px solid #222;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
   cursor: grab;
 }
 
 .stage-card:hover {
-  border-color: #333;
+  border-color: var(--line-strong);
 }
 
 .stage-card.is-over {
-  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, #222);
-  background: color-mix(in srgb, var(--c1, var(--accent)) 10%, #0d0f12);
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, var(--line));
+  background: color-mix(in srgb, var(--c1, var(--accent)) 10%, var(--panel));
 }
 
 .stage-card.is-dragging {
@@ -115,15 +117,16 @@
   font-family: var(--font);
   font-size: 1.45rem;
   letter-spacing: 0.04em;
-  color: #fff;
-  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, #0b0c0e);
-  border-right: 1px solid #1c1c1c;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, var(--panel));
+  border-right: 1px solid var(--line);
+  font-weight: 600;
 }
 
 .stage-card__art {
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  background: #08090b;
+  background: var(--panel);
 }
 
 .stage-card__art img {
@@ -149,6 +152,7 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1.1;
+  font-weight: 600;
 }
 
 .stage-card__meta p {
@@ -159,7 +163,7 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
@@ -169,7 +173,7 @@
 }
 
 .stage-card__abbr {
-  color: #7d868f;
+  color: var(--muted);
 }
 
 .stage-card__tools {
@@ -192,7 +196,7 @@
 }
 
 .stage-card__tools button:hover:not(:disabled) {
-  color: #fff;
+  color: var(--ink);
 }
 
 .stage-card__tools button:disabled {
@@ -204,7 +208,7 @@
   display: grid;
   place-items: center;
   width: 36px;
-  color: #5c646c;
+  color: var(--muted);
   letter-spacing: -0.18em;
   font-size: 1.05rem;
   user-select: none;

@@ -5,7 +5,7 @@ Layout (see data/README.md):
     data/media/{images|videos|clips}/{ab}/{id}{ext}
     data/notes/{storeId}.json
     data/vods/{ab}/{id}.mp4
-    data/scratch/{clips,downloads}/
+    data/scratch/{clips,downloads,analyze}/
     data/cache/yt-dlp/
     data/cookies/
     data/framedata/
@@ -35,6 +35,7 @@ CATALOG_DIR = Path(os.environ.get("SMASH_GRIND_CATALOG_DIR", DATA_DIR / "catalog
 
 SCRATCH_CLIPS_DIR = SCRATCH_DIR / "clips"
 SCRATCH_DOWNLOADS_DIR = SCRATCH_DIR / "downloads"
+SCRATCH_ANALYZE_DIR = SCRATCH_DIR / "analyze"
 YTDLP_CACHE_DIR = CACHE_DIR / "yt-dlp"
 
 MediaKind = Literal["images", "videos", "clips"]
@@ -90,6 +91,7 @@ def ensure_layout() -> None:
         VODS_DIR,
         SCRATCH_CLIPS_DIR,
         SCRATCH_DOWNLOADS_DIR,
+        SCRATCH_ANALYZE_DIR,
         YTDLP_CACHE_DIR,
         COOKIES_DIR,
         FRAMEDATA_DIR,
@@ -247,6 +249,115 @@ def delete_vod(vod_id: str) -> bool:
 def scratch_clip_path(name: str) -> Path:
     SCRATCH_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     return SCRATCH_CLIPS_DIR / name
+
+
+def analyze_job_dir(job_id: str) -> Path:
+    path = SCRATCH_ANALYZE_DIR / job_id
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+SAFE_ANALYZE_STEM = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+LOCAL_VIDEO_KINDS = ("vod", "analyze", "media", "clip")
+
+
+def _local_video_row(
+    kind: str,
+    file_id: str,
+    path: Path,
+    *,
+    title: str,
+    group: str,
+) -> dict[str, object]:
+    stat = path.stat()
+    return {
+        "kind": kind,
+        "id": file_id,
+        "title": title,
+        "name": path.name,
+        "size": stat.st_size,
+        "mtime": stat.st_mtime,
+        "group": group,
+    }
+
+
+def _analyze_cache_title(stem: str) -> str:
+    lower = stem.lower()
+    if lower.startswith("youtube-"):
+        return f"YouTube {stem.split('-', 1)[-1]}"
+    if lower.startswith("twitch-"):
+        return f"Twitch {stem.split('-', 1)[-1]}"
+    if lower.startswith("twitter-"):
+        return f"X {stem.split('-', 1)[-1]}"
+    return stem
+
+
+def list_local_videos() -> list[dict[str, object]]:
+    """Study VODs, analyze-cache copies, uploads, and clips that are already on disk."""
+    rows: list[dict[str, object]] = []
+    if VODS_DIR.is_dir():
+        for path in VODS_DIR.rglob("*.mp4"):
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            vod_id = path.stem.lower()
+            if not SAFE_ID.match(vod_id):
+                continue
+            rows.append(_local_video_row("vod", vod_id, path, title=vod_id, group="Study VODs"))
+    if SCRATCH_ANALYZE_DIR.is_dir():
+        for path in SCRATCH_ANALYZE_DIR.iterdir():
+            if not path.is_file() or path.suffix.lower() != ".mp4":
+                continue
+            if not SAFE_ANALYZE_STEM.match(path.stem):
+                continue
+            rows.append(
+                _local_video_row(
+                    "analyze",
+                    path.stem,
+                    path,
+                    title=_analyze_cache_title(path.stem),
+                    group="Analyze cache",
+                )
+            )
+    for kind, group, folder_name in (("media", "Uploads", "videos"), ("clip", "Clips", "clips")):
+        folder = MEDIA_DIR / folder_name
+        if not folder.is_dir():
+            continue
+        for path in folder.rglob("*"):
+            if not path.is_file() or path.suffix.lower() not in VIDEO_EXT:
+                continue
+            media_id = path.stem.lower()
+            if not SAFE_ID.match(media_id):
+                continue
+            meta = read_media_meta(media_id, path) or {}
+            title = str(meta.get("name") or path.name)
+            rows.append(_local_video_row(kind, media_id, path, title=title, group=group))
+    rows.sort(key=lambda row: (-float(row["mtime"]), str(row["title"])))
+    return rows
+
+
+def resolve_local_video(kind: str, file_id: str) -> Path | None:
+    bucket = (kind or "").strip().lower()
+    ident = (file_id or "").strip()
+    if bucket == "vod":
+        return find_vod(ident.lower())
+    if bucket in {"media", "clip"}:
+        found = find_media(ident.lower())
+        if found is None or found.suffix.lower() not in VIDEO_EXT:
+            return None
+        if bucket == "clip" and "clips" not in found.parts:
+            return None
+        if bucket == "media" and "videos" not in found.parts:
+            return None
+        return found
+    if bucket == "analyze":
+        if not SAFE_ANALYZE_STEM.match(ident):
+            return None
+        path = (SCRATCH_ANALYZE_DIR / f"{ident}.mp4").resolve()
+        root = SCRATCH_ANALYZE_DIR.resolve()
+        if path.parent != root or not path.is_file():
+            return None
+        return path
+    return None
 
 
 def migrate_legacy_media() -> int:

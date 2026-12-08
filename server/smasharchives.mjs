@@ -71,6 +71,21 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function fetchDetail(err) {
+  const cause = err?.cause;
+  const parts = [err?.message || String(err)];
+  if (cause?.code) parts.push(cause.code);
+  if (cause?.hostname) parts.push(cause.hostname);
+  else if (cause?.message && cause.message !== err?.message) parts.push(cause.message);
+  return parts.join(" — ");
+}
+
+function freshCache(cached, refresh) {
+  return Boolean(
+    !refresh && cached?.at && Date.now() - cached.at < CACHE_MS && Array.isArray(cached.items),
+  );
+}
+
 async function apiGet(pathname) {
   let response;
   try {
@@ -79,7 +94,7 @@ async function apiGet(pathname) {
       signal: AbortSignal.timeout(20_000),
     });
   } catch (err) {
-    throw new CatalogError(`Smasharchives request failed: ${err.message || err}`);
+    throw new CatalogError(`Smasharchives request failed: ${fetchDetail(err)}`);
   }
   if (!response.ok) {
     throw new CatalogError(`Smasharchives returned ${response.status}`, response.status === 404 ? 404 : 502);
@@ -222,16 +237,22 @@ function playerIndex(items) {
 async function loadCharacters({ refresh = false } = {}) {
   return once("characters", async () => {
     const cached = readJsonFile(CHAR_FILE);
-    if (!refresh && cached?.at && Date.now() - cached.at < CACHE_MS && Array.isArray(cached.items)) {
-      return cached.items;
+    if (freshCache(cached, refresh)) return cached.items;
+    try {
+      const raw = await apiGet("/character");
+      const items = (Array.isArray(raw) ? raw : []).map(mapCharacter).filter(Boolean);
+      if (items.length === 0) {
+        throw new CatalogError("Smasharchives returned no characters");
+      }
+      writeJsonFile(CHAR_FILE, { at: Date.now(), items });
+      return items;
+    } catch (err) {
+      if (Array.isArray(cached?.items) && cached.items.length) {
+        console.warn(`[catalog] using stale character cache: ${err.message || err}`);
+        return cached.items;
+      }
+      throw err;
     }
-    const raw = await apiGet("/character");
-    const items = (Array.isArray(raw) ? raw : []).map(mapCharacter).filter(Boolean);
-    if (items.length === 0) {
-      throw new CatalogError("Smasharchives returned no characters");
-    }
-    writeJsonFile(CHAR_FILE, { at: Date.now(), items });
-    return items;
   });
 }
 
@@ -267,22 +288,28 @@ async function loadRawPlayerVods(playerId, { refresh = false } = {}) {
   return once(key, async () => {
     const file = playerFile(id);
     const cached = readJsonFile(file);
-    if (!refresh && cached?.at && Date.now() - cached.at < CACHE_MS && Array.isArray(cached.items)) {
-      return cached;
+    if (freshCache(cached, refresh)) return cached;
+    try {
+      const first = await apiGet(`/vod/player?playerId=${encodeURIComponent(id)}&page=1`);
+      const total = Number(first?.count) || 0;
+      const items = Array.isArray(first?.items) ? [...first.items] : [];
+      const pages = Math.min(MAX_PAGES, Math.max(1, Math.ceil(total / PAGE_SIZE)));
+      for (let page = 2; page <= pages; page += 1) {
+        await sleep(120);
+        const next = await apiGet(`/vod/player?playerId=${encodeURIComponent(id)}&page=${page}`);
+        if (Array.isArray(next?.items)) items.push(...next.items);
+      }
+      const payload = { at: Date.now(), total, items };
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      writeJsonFile(file, payload);
+      return payload;
+    } catch (err) {
+      if (Array.isArray(cached?.items)) {
+        console.warn(`[catalog] using stale player cache ${id}: ${err.message || err}`);
+        return cached;
+      }
+      throw err;
     }
-    const first = await apiGet(`/vod/player?playerId=${encodeURIComponent(id)}&page=1`);
-    const total = Number(first?.count) || 0;
-    const items = Array.isArray(first?.items) ? [...first.items] : [];
-    const pages = Math.min(MAX_PAGES, Math.max(1, Math.ceil(total / PAGE_SIZE)));
-    for (let page = 2; page <= pages; page += 1) {
-      await sleep(120);
-      const next = await apiGet(`/vod/player?playerId=${encodeURIComponent(id)}&page=${page}`);
-      if (Array.isArray(next?.items)) items.push(...next.items);
-    }
-    const payload = { at: Date.now(), total, items };
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeJsonFile(file, payload);
-    return payload;
   });
 }
 
@@ -364,26 +391,33 @@ async function loadRawMatchup(id1, id2, { refresh = false } = {}) {
   return once(key, async () => {
     const file = matchupFile(id1, id2);
     const cached = readJsonFile(file);
-    if (!refresh && cached?.at && Date.now() - cached.at < CACHE_MS && Array.isArray(cached.items)) {
-      return cached;
-    }
-    const first = await apiGet(
-      `/vod/character?character1=${encodeURIComponent(id1)}&character2=${encodeURIComponent(id2)}&page=1`,
-    );
-    const total = Number(first?.count) || 0;
-    const items = Array.isArray(first?.items) ? [...first.items] : [];
-    const pages = Math.min(MAX_PAGES, Math.max(1, Math.ceil(total / PAGE_SIZE)));
-    for (let page = 2; page <= pages; page += 1) {
-      await sleep(120);
-      const next = await apiGet(
-        `/vod/character?character1=${encodeURIComponent(id1)}&character2=${encodeURIComponent(id2)}&page=${page}`,
+    if (freshCache(cached, refresh)) return cached;
+    try {
+      const first = await apiGet(
+        `/vod/character?character1=${encodeURIComponent(id1)}&character2=${encodeURIComponent(id2)}&page=1`,
       );
-      if (Array.isArray(next?.items)) items.push(...next.items);
+      const total = Number(first?.count) || 0;
+      const items = Array.isArray(first?.items) ? [...first.items] : [];
+      const pages = Math.min(MAX_PAGES, Math.max(1, Math.ceil(total / PAGE_SIZE)));
+      for (let page = 2; page <= pages; page += 1) {
+        await sleep(120);
+        const next = await apiGet(
+          `/vod/character?character1=${encodeURIComponent(id1)}&character2=${encodeURIComponent(id2)}&page=${page}`,
+        );
+        if (Array.isArray(next?.items)) items.push(...next.items);
+      }
+      const payload = { at: Date.now(), total, items };
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      writeJsonFile(file, payload);
+      return payload;
+    } catch (err) {
+      if (Array.isArray(cached?.items)) {
+        console.warn(`[catalog] using stale matchup cache ${id1}--${id2}: ${err.message || err}`);
+        return cached;
+      }
+      console.warn(`[catalog] smasharchives matchup ${id1}--${id2} unavailable: ${err.message || err}`);
+      return { at: 0, total: 0, items: [] };
     }
-    const payload = { at: Date.now(), total, items };
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeJsonFile(file, payload);
-    return payload;
   });
 }
 

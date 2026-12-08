@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 from pathlib import Path
 
 from ..localstore import put_media_file
 from .downloader import VodError
+from .procs import ffmpeg_thread_args, ffmpeg_x264_args, run_tracked
 from .timestamps import TimeRange
 
 
@@ -27,7 +27,7 @@ def clip_local_file(source: Path, time_range: TimeRange, output_path: Path) -> N
     # VODs; a short output-side pad makes the cut frame-accurate.
     start = time_range.start_seconds
     pad = min(start, 2.0)
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *ffmpeg_thread_args()]
     if pad > 0:
         cmd.extend(["-ss", f"{start - pad:.3f}"])
     cmd.extend(["-i", str(source)])
@@ -45,6 +45,7 @@ def clip_local_file(source: Path, time_range: TimeRange, output_path: Path) -> N
             "libx264",
             "-preset",
             "veryfast",
+            *ffmpeg_x264_args(),
             "-crf",
             "23",
             "-pix_fmt",
@@ -56,10 +57,51 @@ def clip_local_file(source: Path, time_range: TimeRange, output_path: Path) -> N
             str(temp),
         ]
     )
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0 or not temp.is_file() or temp.stat().st_size == 0:
+    try:
+        return_code, stderr_text = run_tracked(cmd)
+    except TimeoutError as exc:
         temp.unlink(missing_ok=True)
-        raise VodError(result.stderr.strip() or "ffmpeg failed to cut clip")
+        raise VodError("ffmpeg timed out cutting clip") from exc
+    if return_code != 0 or not temp.is_file() or temp.stat().st_size == 0:
+        temp.unlink(missing_ok=True)
+        raise VodError(stderr_text or "ffmpeg failed to cut clip")
+    temp.replace(output_path)
+
+
+def extract_first_frame(source: Path, output_path: Path, *, width: int = 640) -> None:
+    """Write the first video frame as a JPEG for PDF export."""
+    if not source.is_file():
+        raise VodError("Source video is not on disk")
+    if not shutil.which("ffmpeg"):
+        raise VodError("ffmpeg is required. Install with: brew install ffmpeg")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temp = output_path.with_name(f"{output_path.name}.part.jpg")
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        *ffmpeg_thread_args(),
+        "-i",
+        str(source),
+        "-frames:v",
+        "1",
+        "-vf",
+        f"scale={width}:-2",
+        "-q:v",
+        "3",
+        str(temp),
+    ]
+    try:
+        return_code, stderr_text = run_tracked(cmd)
+    except TimeoutError as exc:
+        temp.unlink(missing_ok=True)
+        raise VodError("ffmpeg timed out extracting a still") from exc
+    if return_code != 0 or not temp.is_file() or temp.stat().st_size == 0:
+        temp.unlink(missing_ok=True)
+        raise VodError(stderr_text or "ffmpeg failed to extract a still")
     temp.replace(output_path)
 
 

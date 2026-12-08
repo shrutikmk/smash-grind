@@ -4,7 +4,7 @@ import BannerScene from "../components/BannerScene";
 import ErrorBoundary from "../components/ErrorBoundary";
 import CoachDock from "../components/CoachDock";
 import ModeRail from "../components/ModeRail";
-import { adjacentFighter, getFighter, pickFighterVisual, pickRandomFighter } from "../data/fighters";
+import { adjacentFighter, getFighter, pickFighterVisual } from "../data/fighters";
 import { notesFighterPath, notesRosterPath, parseMainSlug, storeId } from "../data/mains";
 import type { CharacterOutlet } from "./characterOutlet";
 import "./CharacterPage.css";
@@ -131,20 +131,13 @@ export default function CharacterPage() {
       }
     >
       <div className="hub__page">
+        <div className="hub__crumb">
+          <Link className="hub__back" to={notesRosterPath(main)}>
+            ← Roster
+          </Link>
+        </div>
         <header className="hub__hero">
           <div className="hub__hero-inner">
-            <div className="hub__hero-top">
-              <Link className="hub__back" to={notesRosterPath(main)}>
-                ← Roster
-              </Link>
-              <button
-                type="button"
-                className="hub__ghost"
-                onClick={() => navigate(notesFighterPath(main, pickRandomFighter(fighter.slug).slug))}
-              >
-                Random
-              </button>
-            </div>
             <BannerScene key={`${main}-${fighter.slug}`} main={main} fighter={fighter} />
             <div className="hub__title-row">
               <CycleLink to={prevTo} label={`Previous fighter: ${prev.name}`} dir="prev" />

@@ -81,6 +81,7 @@ export function paintScene(pixels: Uint32Array, ms: number, input: SceneInput): 
   const bobL = !reducedMotion && Math.floor(t / 260) % 2 === 1;
   const bobR = !reducedMotion && Math.floor((t + 130) / 260) % 2 === 1;
   const acting = !reducedMotion && phase >= 0.3 && phase < 0.58;
+  const replying = !reducedMotion && mainSlug === "inkling" && fighterSlug === "mario" && phase >= 0.6 && phase < 0.86;
   const seed = hash(`${mainSlug}:${fighterSlug}`);
 
   drawSky(pixels, accent, accentDeep);
@@ -88,7 +89,7 @@ export function paintScene(pixels: Uint32Array, ms: number, input: SceneInput): 
   drawBattlefield(pixels, accent, t);
 
   const leftX = slotX(LEFT_SLOT, main.w) + (acting && mainSlug === "terry" ? 5 : 0);
-  const rightX = slotX(RIGHT_SLOT, other.w);
+  const rightX = slotX(RIGHT_SLOT, other.w) - (replying ? 2 : 0);
   drawShadow(pixels, leftX, main.w);
   drawShadow(pixels, rightX, other.w);
 
@@ -97,15 +98,14 @@ export function paintScene(pixels: Uint32Array, ms: number, input: SceneInput): 
     pixels,
     SCENE_W,
     SCENE_H,
-    pose(other, bobR, false),
+    pose(other, bobR && !replying, replying),
     rightX,
-    feetY(other) + airY(other, t, phase),
+    feetY(other) + (replying ? 0 : airY(other, t, phase)),
     false,
   );
 
   if (!reducedMotion) {
-    drawModeFx(pixels, mainSlug, phase, accent);
-    drawHeart(pixels, phase);
+    drawModeFx(pixels, mainSlug, fighterSlug, phase, accent);
   }
 }
 
@@ -132,7 +132,6 @@ function drawClouds(pixels: Uint32Array, ms: number, seed: number): void {
     { x: 8 + (seed % 7), y: 8, w: 16 },
     { x: 124 + ((seed >>> 6) % 9), y: 6, w: 20 },
     { x: 70 + ((seed >>> 12) % 5), y: 11, w: 12 },
-    { x: 48 + ((seed >>> 18) % 6), y: 48, w: 10 },
   ];
   for (const cloud of clouds) {
     const x = cloud.x + drift;
@@ -212,26 +211,17 @@ function drawShadow(pixels: Uint32Array, x: number, spriteW: number): void {
   fillRect(pixels, SCENE_W, SCENE_H, x + 2, PLATFORM_Y + 1, w, 1, "#1a1824");
 }
 
-function drawHeart(pixels: Uint32Array, phase: number): void {
-  if (phase < 0.62 || phase > 0.74) return;
-  const y = 36 - Math.round(Math.sin(((phase - 0.62) / 0.12) * Math.PI) * 3);
-  const x = 92;
-  const c = "#f07080";
-  putPixel(pixels, SCENE_W, SCENE_H, x + 1, y, c);
-  putPixel(pixels, SCENE_W, SCENE_H, x + 2, y, c);
-  putPixel(pixels, SCENE_W, SCENE_H, x + 4, y, c);
-  putPixel(pixels, SCENE_W, SCENE_H, x + 5, y, c);
-  fillRect(pixels, SCENE_W, SCENE_H, x, y + 1, 7, 2, c);
-  putPixel(pixels, SCENE_W, SCENE_H, x + 3, y + 1, "#fff0f2");
-  fillRect(pixels, SCENE_W, SCENE_H, x + 1, y + 3, 5, 1, c);
-  fillRect(pixels, SCENE_W, SCENE_H, x + 2, y + 4, 3, 1, c);
-  putPixel(pixels, SCENE_W, SCENE_H, x + 3, y + 5, c);
-}
-
-function drawModeFx(pixels: Uint32Array, mainSlug: string, phase: number, accent: string): void {
+function drawModeFx(
+  pixels: Uint32Array,
+  mainSlug: string,
+  fighterSlug: string,
+  phase: number,
+  accent: string,
+): void {
   if (mainSlug === "inkling") drawInk(pixels, phase);
   else if (mainSlug === "terry") drawPunch(pixels, phase);
-  else drawSpell(pixels, phase, accent);
+  else if (mainSlug === "hero") drawSpell(pixels, phase, accent);
+  if (mainSlug === "inkling" && fighterSlug === "mario") drawFireball(pixels, phase);
 }
 
 function drawInk(pixels: Uint32Array, phase: number): void {
@@ -252,6 +242,37 @@ function drawInk(pixels: Uint32Array, phase: number): void {
       putPixel(pixels, SCENE_W, SCENE_H, 107, PLATFORM_Y, deep);
       putPixel(pixels, SCENE_W, SCENE_H, 120, PLATFORM_Y, deep);
       fillRect(pixels, SCENE_W, SCENE_H, 110, PLATFORM_Y - 1, 6, 1, orange);
+    }
+  }
+}
+
+/** Mario answers the ink with a fireball on the same lob, traveling back toward Inkling. */
+function drawFireball(pixels: Uint32Array, phase: number): void {
+  const yellow = "#ffe14a";
+  const orange = "#ff6a18";
+  const red = "#e02010";
+  const dark = "#a81808";
+
+  if (phase >= 0.6 && phase < 0.82) {
+    const u = (phase - 0.6) / 0.22;
+    const x = 140 - Math.round(u * 64);
+    const y = 44 - Math.round(Math.sin(u * Math.PI) * 12);
+    const spin = Math.floor(u * 8) % 2 === 0;
+    // Same blob as the ink shot, mirrored so the hot pixel leads toward Inkling.
+    fillRect(pixels, SCENE_W, SCENE_H, x + 1, y, 2, 2, spin ? orange : red);
+    putPixel(pixels, SCENE_W, SCENE_H, x + 1, y + 1, spin ? yellow : orange);
+    putPixel(pixels, SCENE_W, SCENE_H, x, y, spin ? yellow : orange);
+    putPixel(pixels, SCENE_W, SCENE_H, x + 2, y + 2, dark);
+  }
+
+  if (phase >= 0.74 && phase < 0.92) {
+    const fade = phase < 0.84 ? 1 : 1 - (phase - 0.84) / 0.08;
+    if (fade > 0.4) {
+      fillRect(pixels, SCENE_W, SCENE_H, 72, PLATFORM_Y, 12, 1, red);
+      putPixel(pixels, SCENE_W, SCENE_H, 71, PLATFORM_Y, dark);
+      putPixel(pixels, SCENE_W, SCENE_H, 84, PLATFORM_Y, dark);
+      fillRect(pixels, SCENE_W, SCENE_H, 76, PLATFORM_Y - 1, 6, 1, orange);
+      putPixel(pixels, SCENE_W, SCENE_H, 78, PLATFORM_Y - 2, yellow);
     }
   }
 }

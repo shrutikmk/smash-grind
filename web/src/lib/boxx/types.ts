@@ -69,10 +69,28 @@ export type ButtonBehavior = {
   frames?: MacroFrame[];
 };
 
+export type StudioMacro = {
+  id: string;
+  /** Buttons that must be held together to run this macro. One button, or a combination. */
+  trigger: BoxxButtonId[];
+  kind: Exclude<BehaviorKind, "default">;
+  remapTo?: DigitalOut;
+  frames?: MacroFrame[];
+};
+
 export type StudioProfile = {
   id: string;
   name: string;
-  pluginHold: PluginHold;
+  /** Legacy single-slot hold. Prefer pluginButtons. */
+  pluginHold?: PluginHold;
+  /** Buttons that must be held together while plugging in. Empty means no plug-in hold. */
+  pluginButtons?: BoxxButtonId[];
+  /** Kept in the studio, left out of firmware, and its plug-in hold is free. */
+  archived?: boolean;
+  /** Card list. When present, this is what the editor edits. */
+  macros?: StudioMacro[];
+  /** Multi-button triggers compiled into firmware. Single-button macros stay in buttons. */
+  chords?: StudioMacro[];
   buttons: Partial<Record<BoxxButtonId, ButtonBehavior>>;
 };
 
@@ -146,11 +164,108 @@ export const BUTTON_LABELS: Record<BoxxButtonId, string> = {
   ms: "MS",
 };
 
-export function defaultRoaProfile(pluginHold: PluginHold = "none", name = "New profile"): StudioProfile {
+export const PLUGIN_BUTTON_NAMES: Record<BoxxButtonId, string> = {
+  l: "L",
+  left: "Left",
+  down: "Down",
+  right: "Right",
+  up: "Up",
+  mx: "MX",
+  my: "MY",
+  start: "Start",
+  a: "A",
+  b: "B",
+  x: "X",
+  y: "Y",
+  z: "Z",
+  r: "R",
+  cLeft: "C-Left",
+  cUp: "C-Up",
+  cRight: "C-Right",
+  cDown: "C-Down",
+  ls: "LS",
+  ms: "MS",
+};
+
+const LEGACY_CHORDS: Record<PluginHold, BoxxButtonId[]> = {
+  none: [],
+  y: ["y"],
+  x: ["a", "x", "y"],
+  z: ["b", "x", "z"],
+  ls: ["ls", "ms"],
+};
+
+export function canonicalChord(buttons: BoxxButtonId[]): BoxxButtonId[] {
+  const chosen = new Set(buttons);
+  return BOXX_BUTTONS.filter((id) => chosen.has(id));
+}
+
+export function pluginButtonsOf(profile: StudioProfile): BoxxButtonId[] {
+  if (Array.isArray(profile.pluginButtons)) return canonicalChord(profile.pluginButtons);
+  if (profile.pluginHold) return LEGACY_CHORDS[profile.pluginHold] ?? [];
+  return [];
+}
+
+export function chordKey(buttons: BoxxButtonId[]): string {
+  return canonicalChord(buttons).join("+");
+}
+
+export function chordMark(buttons: BoxxButtonId[]): string {
+  const chord = canonicalChord(buttons);
+  if (chord.length === 0) return "—";
+  if (chord.length <= 3) return chord.map((id) => BUTTON_LABELS[id]).join("+");
+  return String(chord.length);
+}
+
+export function chordCaption(buttons: BoxxButtonId[]): string {
+  const chord = canonicalChord(buttons);
+  if (chord.length === 0) return "No plug-in hold";
+  const names = chord.map((id) => PLUGIN_BUTTON_NAMES[id]).join(" + ");
+  return `Hold ${names} while plugging in`;
+}
+
+export function macrosOf(profile: StudioProfile): StudioMacro[] {
+  if (Array.isArray(profile.macros)) return profile.macros;
+  const cards: StudioMacro[] = [];
+  for (const id of BOXX_BUTTONS) {
+    const behavior = profile.buttons[id];
+    if (!behavior || behavior.kind === "default") continue;
+    cards.push({
+      id: `legacy-${id}`,
+      trigger: [id],
+      kind: behavior.kind,
+      remapTo: behavior.remapTo,
+      frames: behavior.frames,
+    });
+  }
+  for (const chord of profile.chords ?? []) {
+    cards.push(chord);
+  }
+  return cards;
+}
+
+export function applyMacros(profile: StudioProfile, macros: StudioMacro[]): StudioProfile {
+  const buttons: StudioProfile["buttons"] = {};
+  const chords: StudioMacro[] = [];
+  for (const macro of macros) {
+    const trigger = canonicalChord(macro.trigger);
+    if (trigger.length === 1) {
+      const behavior: ButtonBehavior = { kind: macro.kind };
+      if (macro.kind === "remap") behavior.remapTo = macro.remapTo ?? "a";
+      else behavior.frames = macro.frames ?? [];
+      buttons[trigger[0]] = behavior;
+    } else if (trigger.length > 1) {
+      chords.push({ ...macro, trigger });
+    }
+  }
+  return { ...profile, macros, buttons, chords };
+}
+
+export function defaultRoaProfile(name = "New profile"): StudioProfile {
   return {
     id: `profile-${Date.now()}`,
     name,
-    pluginHold,
+    pluginButtons: [],
     buttons: {},
   };
 }

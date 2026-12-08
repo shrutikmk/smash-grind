@@ -14,6 +14,7 @@ export type StartggTournament = {
   slug: string;
   url: string;
   startAt: number;
+  endAt: number;
   imageUrl: string | null;
   placements: StartggPlacement[];
 };
@@ -34,7 +35,9 @@ const CACHE_KEY = "smash-grind.schedule.cache";
 function scheduleFromBody(body: Partial<StartggSchedule>): StartggSchedule {
   return {
     player: body.player ?? { gamerTag: "", slug: "" },
-    upcoming: Array.isArray(body.upcoming) ? body.upcoming.map(normalizeTournament) : [],
+    upcoming: Array.isArray(body.upcoming)
+      ? body.upcoming.map(normalizeTournament).filter((row) => tournamentStillUpcoming(row))
+      : [],
     recent: Array.isArray(body.recent) ? body.recent.map(normalizeTournament) : [],
     dismissed: normalizeDismissedIds(body.dismissed),
     stale: Boolean(body.stale),
@@ -130,11 +133,28 @@ function normalizePlacement(raw: unknown): StartggPlacement | null {
   };
 }
 
+function unixSeconds(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// Same rule as the server: `upcoming: true` is only the first pass.
+// Keep a row when its end (or start, if end is missing) is still ahead.
+export function tournamentStillUpcoming(
+  row: { startAt?: number; endAt?: number },
+  now = Date.now() / 1000,
+): boolean {
+  const deadline = unixSeconds(row?.endAt) || unixSeconds(row?.startAt);
+  return deadline > now;
+}
+
 function normalizeTournament(raw: StartggTournament): StartggTournament {
   return {
     ...raw,
     id: raw.id == null ? "" : String(raw.id),
     slug: typeof raw.slug === "string" ? raw.slug : "",
+    startAt: unixSeconds(raw.startAt),
+    endAt: unixSeconds(raw.endAt),
     placements: Array.isArray(raw.placements)
       ? raw.placements.map(normalizePlacement).filter((row): row is StartggPlacement => row !== null)
       : [],

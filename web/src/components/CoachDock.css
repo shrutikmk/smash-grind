@@ -10,29 +10,29 @@
 }
 
 .coach-dock__toggle {
-  border: 1px solid #2a2d33;
-  background: #12141a;
-  color: #f2f4f8;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
   border-radius: 999px;
   padding: 0.55rem 1rem;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(var(--shadow-rgb), 0.120);
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
 }
 
 .coach-dock__toggle:hover {
-  border-color: #4a5568;
+  border-color: #3a7eae;
 }
 
 .coach-dock__dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #666;
+  background: var(--soft);
 }
 
 .coach-dock__dot--ok {
@@ -48,11 +48,11 @@
   height: min(560px, calc(100vh - 100px));
   display: flex;
   flex-direction: column;
-  background: #0c0e12;
-  border: 1px solid #252830;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 16px 48px rgba(var(--shadow-rgb), 0.120);
 }
 
 .coach-dock__head {
@@ -60,12 +60,12 @@
   justify-content: space-between;
   align-items: flex-start;
   padding: 0.85rem 1rem;
-  border-bottom: 1px solid #1c1f27;
+  border-bottom: 1px solid var(--line);
 }
 
 .coach-dock__head p {
   margin: 0.15rem 0 0;
-  color: #9aa3b2;
+  color: var(--muted);
   font-size: 0.85rem;
   text-transform: capitalize;
 }
@@ -73,7 +73,7 @@
 .coach-dock__close {
   border: 0;
   background: transparent;
-  color: #9aa3b2;
+  color: var(--muted);
   font-size: 1.4rem;
   line-height: 1;
   cursor: pointer;
@@ -83,8 +83,8 @@
   margin: 0.75rem 1rem 0;
   padding: 0.65rem 0.75rem;
   border-radius: 8px;
-  background: #2a2110;
-  color: #f6e7b2;
+  background: var(--gold-soft);
+  color: var(--gold-strong);
   font-size: 0.82rem;
 }
 
@@ -105,7 +105,7 @@
 }
 
 .coach-dock__empty p {
-  color: #9aa3b2;
+  color: var(--muted);
   margin: 0 0 0.75rem;
 }
 
@@ -121,9 +121,9 @@
 .coach-dock__empty button {
   width: 100%;
   text-align: left;
-  border: 1px solid #2a2d33;
-  background: #14171e;
-  color: #e8ecf3;
+  border: 1px solid var(--line-strong);
+  background: var(--soft);
+  color: var(--ink-soft);
   border-radius: 8px;
   padding: 0.55rem 0.7rem;
   font: inherit;
@@ -132,7 +132,7 @@
 }
 
 .coach-dock__empty button:hover {
-  border-color: #4a5568;
+  border-color: #3a7eae;
 }
 
 .coach-dock__msg--user {
@@ -145,8 +145,8 @@
 
 .coach-dock__bubble {
   white-space: pre-wrap;
-  background: #161a22;
-  border: 1px solid #242833;
+  background: var(--soft);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 0.65rem 0.75rem;
   font-size: 0.9rem;
@@ -154,8 +154,8 @@
 }
 
 .coach-dock__msg--user .coach-dock__bubble {
-  background: #1a2740;
-  border-color: #2a3d63;
+  background: var(--accent-soft);
+  border-color: #3a7eae;
 }
 
 .coach-dock__cites {
@@ -169,7 +169,7 @@
 }
 
 .coach-dock__cites a {
-  color: #8ec5ff;
+  color: var(--accent-strong);
 }
 
 .coach-dock__thumb {
@@ -179,12 +179,12 @@
   max-height: 80px;
   object-fit: cover;
   border-radius: 6px;
-  background: #000;
+  background: var(--panel);
 }
 
 .coach-dock__error {
   margin: 0 1rem;
-  color: #ff8e8e;
+  color: var(--loss);
   font-size: 0.82rem;
 }
 
@@ -192,14 +192,14 @@
   display: flex;
   gap: 0.45rem;
   padding: 0.75rem 1rem 1rem;
-  border-top: 1px solid #1c1f27;
+  border-top: 1px solid var(--line);
 }
 
 .coach-dock__form input {
   flex: 1;
-  border: 1px solid #2a2d33;
-  background: #10131a;
-  color: #f2f4f8;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
   border-radius: 8px;
   padding: 0.55rem 0.7rem;
   font: inherit;
@@ -208,7 +208,7 @@
 .coach-dock__form button {
   border: 0;
   background: #3b82f6;
-  color: #fff;
+  color: var(--ink);
   border-radius: 8px;
   padding: 0 0.9rem;
   font: inherit;

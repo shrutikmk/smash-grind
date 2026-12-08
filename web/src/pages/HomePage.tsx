@@ -1,13 +1,12 @@
 import { useMemo, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { AppBarTrail } from "../components/AppBar";
 import CharacterCard from "../components/CharacterCard";
 import ErrorBoundary from "../components/ErrorBoundary";
 import ModeRail from "../components/ModeRail";
 import TournamentRail from "../components/TournamentRail";
 import { FIGHTERS, SMASH_GAMES, fighterMatchesQuery, fightersForGame, pickRandomFighter } from "../data/fighters";
-import { DEFAULT_MAIN, getMain, notesFighterPath, notesRosterPath, parseMainSlug, storeId } from "../data/mains";
-import { fighterHasNotes } from "../lib/notes";
-import { fighterHasPlayerNotes } from "../lib/players";
+import { DEFAULT_MAIN, notesFighterPath, notesRosterPath, parseMainSlug, storeId } from "../data/mains";
 import { fighterHasPendingVods } from "../lib/vods";
 import "./HomePage.css";
 
@@ -16,17 +15,6 @@ export default function HomePage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const main = parseMainSlug(mainParam);
-  const mainMeta = main ? getMain(main) : undefined;
-
-  const noted = useMemo(() => {
-    const set = new Set<string>();
-    if (!main) return set;
-    for (const fighter of FIGHTERS) {
-      const id = storeId(main, fighter.slug);
-      if (fighterHasNotes(id) || fighterHasPlayerNotes(id)) set.add(fighter.slug);
-    }
-    return set;
-  }, [main]);
 
   const pendingReview = useMemo(() => {
     const set = new Set<string>();
@@ -74,25 +62,19 @@ export default function HomePage() {
       <ErrorBoundary>
         <TournamentRail />
       </ErrorBoundary>
+      <AppBarTrail>
+        <label className="home__search">
+          <span className="visually-hidden">Filter fighters</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter roster…"
+            autoComplete="off"
+          />
+        </label>
+      </AppBarTrail>
       <div className="home__content">
-        <header className="home__bar">
-          <h1 className="home__brand">
-            <Link to="/" title={mainMeta ? `${mainMeta.name} mode — back to home` : "Back to home"}>
-              <span aria-hidden="true">←</span> Smash Grind
-            </Link>
-          </h1>
-          <label className="home__search">
-            <span className="visually-hidden">Filter fighters</span>
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter roster…"
-              autoComplete="off"
-            />
-          </label>
-        </header>
-
         <main className="home__roster" aria-label="Fighter roster">
           {sections.map(({ game, fighters }) => (
           <section key={game.id} className="home__section" aria-labelledby={`roster-${game.id}`}>
@@ -106,7 +88,6 @@ export default function HomePage() {
                   key={fighter.slug}
                   fighter={fighter}
                   to={notesFighterPath(main, fighter.slug)}
-                  marked={noted.has(fighter.slug)}
                   pendingReview={pendingReview.has(fighter.slug)}
                 />
               ))}

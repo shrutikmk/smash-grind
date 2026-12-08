@@ -13,10 +13,19 @@ export type ReviewClip = {
   kind: VideoKind;
   width: number;
   caption: string;
+  originUrl?: string;
+  startSeconds?: number;
+  endSeconds?: number;
 };
 
 function isVideoKind(value: string | null): value is VideoKind {
   return Boolean(value && VIDEO_KINDS.has(value));
+}
+
+function optionalSeconds(value: string | null): number | undefined {
+  if (value == null || value.trim() === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
 function clipWidth(value: string | null): number {
@@ -53,11 +62,17 @@ export function extractVideoBlocks(html: string): Omit<ReviewClip, "id" | "vodId
     const key = `${kind}:${src}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const originUrl = el.getAttribute("data-origin-url")?.trim() || undefined;
+    const startSeconds = optionalSeconds(el.getAttribute("data-start"));
+    const endSeconds = optionalSeconds(el.getAttribute("data-end"));
     blocks.push({
       src,
       kind,
       width: clipWidth(el.getAttribute("data-width")),
       caption: nearbyCaption(el),
+      ...(originUrl ? { originUrl } : {}),
+      ...(startSeconds != null ? { startSeconds } : {}),
+      ...(endSeconds != null ? { endSeconds } : {}),
     });
   }
   return blocks;
@@ -84,6 +99,7 @@ export function listReviewClips(storeId: string): ReviewClip[] {
         vodTitle: vod?.title.trim() || "Untitled review",
         vodThumbnail: vod?.thumbnail,
         ...block,
+        originUrl: block.originUrl || vod?.url,
       });
     }
   }

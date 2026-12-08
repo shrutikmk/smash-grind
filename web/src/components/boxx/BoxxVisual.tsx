@@ -49,6 +49,8 @@ type Props = {
   stick?: { x: number; y: number } | null;
   cStick?: { x: number; y: number } | null;
   onSelect?: (id: BoxxButtonId) => void;
+  /** Crop to the shell so the drawing meets its container edges. */
+  flush?: boolean;
 };
 
 function asSet(v?: Set<BoxxButtonId> | BoxxButtonId[]): Set<BoxxButtonId> {
@@ -63,6 +65,7 @@ export default function BoxxVisual({
   stick,
   cStick,
   onSelect,
+  flush = false,
 }: Props) {
   const litSet = asSet(lit);
   const modSet = asSet(modified);
@@ -84,8 +87,10 @@ export default function BoxxVisual({
 
   return (
     <svg
-      className="boxx-visual"
-      viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+      className={["boxx-visual", flush ? "boxx-visual--flush" : "", onSelect ? "" : "boxx-visual--static"]
+        .filter(Boolean)
+        .join(" ")}
+      viewBox={flush ? "15 15 770 350" : `0 0 ${VIEW_W} ${VIEW_H}`}
       role="img"
       aria-label="B0XX default layout"
     >
@@ -129,6 +134,7 @@ export default function BoxxVisual({
               }
             }}
           >
+            <title>{BUTTON_LABELS[btn.id]}</title>
             <circle r={r} />
             {btn.hideLabel ? null : (
               <text y="4" textAnchor="middle">

@@ -32,13 +32,12 @@ export async function saveStudio(doc: StudioDoc): Promise<void> {
 }
 
 export async function createProfile(
-  pluginHold: string,
   name?: string,
 ): Promise<{ profile: StudioProfile; studio: StudioDoc }> {
   const res = await fetch("/api/boxx/profiles", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pluginHold, name }),
+    body: JSON.stringify({ name, pluginButtons: [] }),
   });
   if (!res.ok) throw new Error(await readError(res));
   return res.json();

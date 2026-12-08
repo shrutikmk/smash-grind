@@ -7,7 +7,7 @@ import {
   type Vod,
   type VodTimestamp,
 } from "../lib/vods";
-import { fetchVodInfo, uploadYoutubeCookies, type VodInfo } from "../lib/vodsApi";
+import { fetchVodInfo, refreshYoutubeCookiesFromBrowser, uploadYoutubeCookies, type VodInfo } from "../lib/vodsApi";
 
 type Mode = "link" | "upload";
 
@@ -155,16 +155,32 @@ export default function VodDialog({ open, onClose, onCreate, initialMode = "link
     });
   }
 
+  async function onRefreshLogin() {
+    setCookiesMessage("Reading the YouTube login from Chrome…");
+    try {
+      const result = await refreshYoutubeCookiesFromBrowser();
+      if (!result.ok && !result.anonymous_ok) {
+        setCookiesMessage("Chrome isn't signed into YouTube.");
+        return;
+      }
+      setCookiesMessage(result.ok ? "Read a YouTube login from Chrome." : "Public videos are loading without a login.");
+      setCookiesRequired(false);
+      if (url.trim()) void loadInfo(url);
+    } catch (err) {
+      setCookiesMessage(err instanceof Error ? err.message : "Could not read Chrome");
+    }
+  }
+
   async function onCookies(file: File | undefined) {
     if (!file) return;
-    setCookiesMessage("Validating cookies…");
+    setCookiesMessage("Checking that login…");
     try {
       const message = await uploadYoutubeCookies(file);
       setCookiesMessage(message);
       setCookiesRequired(false);
       if (url.trim()) void loadInfo(url);
     } catch (err) {
-      setCookiesMessage(err instanceof Error ? err.message : "Cookies upload failed");
+      setCookiesMessage(err instanceof Error ? err.message : "That file was rejected");
     }
   }
 
@@ -349,10 +365,7 @@ export default function VodDialog({ open, onClose, onCreate, initialMode = "link
 
         {cookiesRequired ? (
           <div className="vod-dialog__cookies">
-            <p>
-              YouTube rejected the request. Export a Netscape <code>cookies.txt</code> while logged into YouTube, then
-              upload it here. Smash Grind also reuses the video downloader cookies file if one is already there.
-            </p>
+            <p>YouTube still blocked this link after reading Chrome. Sign in there, then try again.</p>
             <input
               ref={cookiesRef}
               type="file"
@@ -363,8 +376,11 @@ export default function VodDialog({ open, onClose, onCreate, initialMode = "link
                 event.target.value = "";
               }}
             />
+            <button type="button" onClick={() => void onRefreshLogin()}>
+              Try again
+            </button>
             <button type="button" onClick={() => cookiesRef.current?.click()}>
-              Upload and validate
+              Use a cookies file
             </button>
             {cookiesMessage ? <p>{cookiesMessage}</p> : null}
           </div>

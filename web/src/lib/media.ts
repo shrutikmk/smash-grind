@@ -4,7 +4,26 @@ export type UploadedMedia = {
   mime: string;
   name: string;
   size: number;
+  kind?: string;
 };
+
+export async function ingestMediaUrl(url: string): Promise<UploadedMedia> {
+  const res = await fetch("/api/media/from-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+  if (res.ok) {
+    return (await res.json()) as UploadedMedia;
+  }
+  let message = "Download failed";
+  try {
+    message = ((await res.json()) as { error?: string }).error || message;
+  } catch {
+    /* keep default */
+  }
+  throw new Error(message);
+}
 
 export async function uploadMedia(
   file: File,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { ResizableImage } from "../editor/resizableImage";
@@ -7,17 +8,45 @@ import Link from "@tiptap/extension-link";
 import { TableKit } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { FrameMoveBlock } from "../editor/frameMoveBlock";
+import { ArrowType } from "../editor/arrowType";
+import { RedMark } from "../editor/redMark";
+import { TableChrome } from "../editor/tableChrome";
 import { VideoBlock } from "../editor/videoBlock";
 import { uploadMedia } from "../lib/media";
 import type { FrameMoveEmbed } from "../lib/framedata";
-import { isImageFile, isVideoFile, type ParsedVideo } from "../lib/videoEmbed";
+import { isImageFile, isVideoFile, watchUrl, type ParsedVideo } from "../lib/videoEmbed";
+import { downloadNotePdf } from "../lib/noteExport";
 import { htmlFromLegacyNote } from "../lib/notes";
 import { parseClipCommand } from "../lib/vods";
+import { applyNoteHtml, readNoteSelection, type NoteSelection } from "../lib/noteSelection";
+import { OrganizeHighlight, setOrganizeHighlight } from "../lib/organizeHighlight";
+import { TOPIC_COLORS, TopicHighlight, clearTopicHighlights, setTopicHighlights } from "../lib/topicHighlight";
+import { extractNotePassages, passageFingerprint, scanNoteTopics, type NoteTopic } from "../lib/noteTopics";
 import FrameDataInsertDialog from "./FrameDataInsertDialog";
+import NotesOrganizer from "./NotesOrganizer";
+import NoteTopicsBar from "./NoteTopicsBar";
 import ReviewClipDialog from "./ReviewClipDialog";
 import VideoInsertDialog from "./VideoInsertDialog";
 import type { ReviewClip } from "../lib/reviewClips";
 import "./NoteEditor.css";
+
+const HIGHLIGHTS_KEY = "smash-grind.notes.highlights";
+
+function readHighlightsOn(): boolean {
+  try {
+    return localStorage.getItem(HIGHLIGHTS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function storeHighlightsOn(on: boolean) {
+  try {
+    localStorage.setItem(HIGHLIGHTS_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 
 type SlashGroup = "basic" | "list" | "block" | "media" | "table";
 
@@ -43,12 +72,19 @@ type SlashState = {
   flip: boolean;
 };
 
+export type NoteClipResult = {
+  src: string;
+  originUrl?: string;
+  startSeconds?: number;
+  endSeconds?: number;
+};
+
 export type NoteClipHandler = {
   onClip: (
     start: string,
     end: string,
     onProgress?: (text: string) => void,
-  ) => Promise<{ src: string }>;
+  ) => Promise<NoteClipResult>;
 };
 
 type Props = {
@@ -60,8 +96,12 @@ type Props = {
   compact?: boolean;
   clip?: NoteClipHandler;
   fighterSlug?: string;
+  /** Your main — used by the notes organizer for framedata context. */
+  main?: string;
   /** Store id whose VOD reviews can be pulled into this note. */
   reviewClipsFrom?: string;
+  /** Parent VOD watch URL — used to timestamp old clips that lack origin attrs. */
+  exportOriginUrl?: string;
 };
 
 const GROUP_LABEL: Record<SlashGroup, string> = {
@@ -256,6 +296,13 @@ function SlashIcon({ name }: { name: string }) {
           <path d="M11 13h4M13 11v4" stroke="currentColor" strokeWidth="1.4" />
         </svg>
       );
+    case "topics":
+      return (
+        <svg {...common}>
+          <path d="M3.5 5h8.5M3.5 9h11M3.5 13h6.5" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M13.2 4.2h1.6v1.6h-1.6zM14.4 8.2h1.6v1.6h-1.6zM11.4 12.2h1.6v1.6h-1.6z" fill="currentColor" />
+        </svg>
+      );
     default:
       return (
         <svg {...common}>
@@ -263,6 +310,18 @@ function SlashIcon({ name }: { name: string }) {
         </svg>
       );
   }
+}
+
+function SparkleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.4 8.9 6.2 13.6 7.1 8.9 8 8 12.8 7.1 8 2.4 7.1 7.1 6.2 8 1.4Z"
+        fill="currentColor"
+      />
+      <path d="M12.4 2.2 12.8 4.1 14.6 4.5 12.8 4.9 12.4 6.8 12 4.9 10.2 4.5 12 4.1 12.4 2.2Z" fill="currentColor" />
+    </svg>
+  );
 }
 
 export default function NoteEditor({
@@ -274,15 +333,35 @@ export default function NoteEditor({
   compact,
   clip,
   fighterSlug,
+  main,
   reviewClipsFrom,
+  exportOriginUrl,
 }: Props) {
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [videoOpen, setVideoOpen] = useState(false);
+  const [videoSeed, setVideoSeed] = useState("");
   const [framesOpen, setFramesOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [inTable, setInTable] = useState(false);
   const [busy, setBusy] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [sparkle, setSparkle] = useState<{ top: number; left: number } | null>(null);
+  const [organizer, setOrganizer] = useState<NoteSelection | null>(null);
+  const [topics, setTopics] = useState<NoteTopic[]>([]);
+  const [topicFocus, setTopicFocus] = useState<string | null>(null);
+  const [topicsBusy, setTopicsBusy] = useState(false);
+  const [topicsError, setTopicsError] = useState<string | null>(null);
+  const [topicsStartedAt, setTopicsStartedAt] = useState(0);
+  const [topicsElapsed, setTopicsElapsed] = useState(0);
+  const [highlightsOn, setHighlightsOn] = useState(readHighlightsOn);
+  const highlightsOnRef = useRef(highlightsOn);
+  highlightsOnRef.current = highlightsOn;
+  const topicsAbort = useRef<AbortController | null>(null);
+  const topicsOptOut = useRef(false);
+  const topicsScanKey = useRef("");
+  const topicsBusyRef = useRef(false);
+  const topicsRetryRef = useRef(0);
   const slashRef = useRef<SlashState | null>(null);
   const slashIndexRef = useRef(0);
   const filteredRef = useRef<SlashItem[]>([]);
@@ -327,7 +406,16 @@ export default function NoteEditor({
       try {
         const media = await clip.onClip(start, end, (text) => setBusy(text));
         if (!ed.isDestroyed) {
-          ed.chain().focus().setVideoBlock({ src: media.src, kind: "file" }).run();
+          ed.chain()
+            .focus()
+            .setVideoBlock({
+              src: media.src,
+              kind: "file",
+              originUrl: media.originUrl,
+              startSeconds: media.startSeconds,
+              endSeconds: media.endSeconds,
+            })
+            .run();
         }
         setBusy("");
       } catch (err) {
@@ -356,10 +444,15 @@ export default function NoteEditor({
       TableKit.configure({
         table: { resizable: true, renderWrapper: true },
       }),
+      TableChrome,
       TaskList,
       TaskItem.configure({ nested: true }),
       VideoBlock,
       FrameMoveBlock,
+      OrganizeHighlight,
+      TopicHighlight,
+      RedMark,
+      ArrowType,
     ],
     [placeholder],
   );
@@ -382,7 +475,9 @@ export default function NoteEditor({
   });
 
   const openVideo = useCallback(() => {
+    const args = slashRef.current?.args ?? "";
     if (editor) clearSlashText(editor);
+    setVideoSeed(args);
     setVideoOpen(true);
   }, [editor, clearSlashText]);
 
@@ -395,6 +490,132 @@ export default function NoteEditor({
     if (editor) clearSlashText(editor);
     setReviewOpen(true);
   }, [editor, clearSlashText]);
+
+  const applyTopicSpans = useCallback(
+    (next: NoteTopic[], focusId: string | null) => {
+      if (!editor) return;
+      if (!highlightsOnRef.current) {
+        clearTopicHighlights(editor);
+        return;
+      }
+      setTopicHighlights(
+        editor,
+        next.flatMap((topic) =>
+          topic.spans.map((span) => ({
+            from: span.from,
+            to: span.to,
+            topicId: topic.id,
+            colorIndex: topic.colorIndex,
+          })),
+        ),
+        focusId,
+      );
+    },
+    [editor],
+  );
+
+  function setNoteHighlights(on: boolean) {
+    highlightsOnRef.current = on;
+    setHighlightsOn(on);
+    storeHighlightsOn(on);
+  }
+
+  const clearTopics = useCallback(() => {
+    topicsOptOut.current = true;
+    topicsAbort.current?.abort();
+    topicsBusyRef.current = false;
+    setTopics([]);
+    setTopicFocus(null);
+    setTopicsError(null);
+    setTopicsBusy(false);
+    if (editor) clearTopicHighlights(editor);
+  }, [editor]);
+
+  const scanTopics = useCallback((opts?: { fromSlash?: boolean; force?: boolean }) => {
+    if (!editor) return;
+    if (opts?.fromSlash) {
+      topicsOptOut.current = false;
+      clearSlashText(editor);
+    }
+    if (topicsOptOut.current && !opts?.force && !opts?.fromSlash) return;
+    const passages = extractNotePassages(editor);
+    if (passages.length < 2) {
+      if (opts?.fromSlash) setTopicsError("Need a couple of notes on the page first.");
+      return;
+    }
+    const key = passageFingerprint(passages);
+    if (!opts?.force && !opts?.fromSlash && key === topicsScanKey.current) return;
+    topicsAbort.current?.abort();
+    const ac = new AbortController();
+    topicsAbort.current = ac;
+    topicsBusyRef.current = true;
+    setTopicsStartedAt(Date.now());
+    setTopicsElapsed(0);
+    setTopicsBusy(true);
+    setTopicsError(null);
+    void scanNoteTopics(
+      {
+        passages: passages.map(({ id, text }) => ({ id, text })),
+        main,
+        opponent: fighterSlug,
+      },
+      ac.signal,
+    )
+      .then((res) => {
+        if (ac.signal.aborted) return;
+        const byId = new Map(passages.map((p) => [p.id, p]));
+        const next: NoteTopic[] = (res.topics || []).map((topic, index) => ({
+          id: topic.id || String(index),
+          label: topic.label,
+          colorIndex: index % TOPIC_COLORS.length,
+          color: TOPIC_COLORS[index % TOPIC_COLORS.length],
+          spans: (topic.passage_ids || [])
+            .map((pid) => byId.get(pid))
+            .filter((p): p is (typeof passages)[number] => Boolean(p))
+            .map((p) => ({ from: p.from, to: p.to })),
+        })).filter((topic) => topic.spans.length > 0);
+        topicsScanKey.current = key;
+        topicsRetryRef.current = 0;
+        setTopics(next);
+        setTopicFocus(null);
+        applyTopicSpans(next, null);
+        if (!next.length && opts?.fromSlash) setTopicsError("No repeated topics found on this page.");
+      })
+      .catch((err: unknown) => {
+        if (ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+        const message = err instanceof Error ? err.message : "Could not scan topics.";
+        if (!opts?.fromSlash && /busy/i.test(message) && topicsRetryRef.current < 3) {
+          topicsRetryRef.current += 1;
+          window.setTimeout(() => {
+            if (!topicsOptOut.current && !topicsBusyRef.current) scanTopics({ force: true });
+          }, 2500);
+          return;
+        }
+        setTopicsError(message);
+      })
+      .finally(() => {
+        if (topicsAbort.current === ac) {
+          topicsBusyRef.current = false;
+          setTopicsBusy(false);
+        }
+      });
+  }, [applyTopicSpans, clearSlashText, editor, fighterSlug, main]);
+
+  const jumpTopic = useCallback(
+    (id: string) => {
+      if (!editor) return;
+      const topic = topics.find((t) => t.id === id);
+      const span = topic?.spans[0];
+      if (!span) return;
+      try {
+        const coords = editor.view.coordsAtPos(span.from);
+        window.scrollTo({ top: window.scrollY + coords.top - 140, behavior: "smooth" });
+      } catch {
+        /* range may be stale */
+      }
+    },
+    [editor, topics],
+  );
 
   const pickImage = useCallback(() => {
     if (editor) clearSlashText(editor);
@@ -519,8 +740,8 @@ export default function NoteEditor({
       {
         id: "video",
         label: "Video",
-        hint: "Link or upload",
-        aliases: ["video", "vod", "youtube", "twitch"],
+        hint: "Link, Discord, or upload",
+        aliases: ["video", "vod", "youtube", "twitch", "discord"],
         group: "media",
         icon: "video",
         run: openVideo,
@@ -533,6 +754,15 @@ export default function NoteEditor({
         group: "media",
         icon: "framedata",
         run: openFrames,
+      },
+      {
+        id: "topics",
+        label: "Highlight topics",
+        hint: "Rescan topic colors",
+        aliases: ["topics", "highlights", "highlight", "similar", "colors", "scan"],
+        group: "block",
+        icon: "topics",
+        run: () => scanTopics({ fromSlash: true, force: true }),
       },
       ...(reviewClipsFrom
         ? [
@@ -634,6 +864,7 @@ export default function NoteEditor({
     slash?.args,
     slash?.query,
     runClip,
+    scanTopics,
   ]);
 
   const filtered = useMemo(() => {
@@ -751,13 +982,131 @@ export default function NoteEditor({
   }, [editor, insertFiles]);
 
   useEffect(() => {
+    if (!editor) return;
+    const ed = editor;
+    const dragging = { current: false };
+
+    function placeSparkle() {
+      if (dragging.current || slashRef.current) {
+        setSparkle(null);
+        return;
+      }
+      const sel = readNoteSelection(ed);
+      if (!sel) {
+        setSparkle(null);
+        return;
+      }
+      try {
+        const start = ed.view.coordsAtPos(sel.from);
+        const end = ed.view.coordsAtPos(sel.to);
+        const top = Math.max(8, Math.min(start.top, end.top) - 42);
+        const mid = (start.left + end.left) / 2;
+        setSparkle({
+          top,
+          left: Math.min(Math.max(12, mid - 58), window.innerWidth - 150),
+        });
+      } catch {
+        setSparkle(null);
+      }
+    }
+
+    function onMouseDown() {
+      dragging.current = true;
+    }
+
+    function onMouseUp() {
+      dragging.current = false;
+      placeSparkle();
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setSparkle(null);
+    }
+
+    ed.on("selectionUpdate", placeSparkle);
+    ed.on("update", placeSparkle);
+    const dom = ed.view.dom;
+    dom.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("scroll", placeSparkle, true);
+    return () => {
+      ed.off("selectionUpdate", placeSparkle);
+      ed.off("update", placeSparkle);
+      dom.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("scroll", placeSparkle, true);
+    };
+  }, [editor]);
+
+  useEffect(() => {
+    if (organizer) setSparkle(null);
+  }, [organizer]);
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!organizer);
+    setOrganizeHighlight(editor, organizer ? { from: organizer.from, to: organizer.to } : null);
+    return () => {
+      if (!editor.isDestroyed) {
+        editor.setEditable(true);
+        setOrganizeHighlight(editor, null);
+      }
+    };
+  }, [editor, organizer]);
+
+  useEffect(() => {
+    applyTopicSpans(topics, topicFocus);
+  }, [applyTopicSpans, highlightsOn, topics, topicFocus]);
+
+  useEffect(() => {
+    if (!topicsBusy) return;
+    const id = window.setInterval(() => setTopicsElapsed((Date.now() - topicsStartedAt) / 1000), 120);
+    return () => window.clearInterval(id);
+  }, [topicsBusy, topicsStartedAt]);
+
+  useEffect(() => {
+    if (organizer) {
+      topicsAbort.current?.abort();
+      topicsBusyRef.current = false;
+      setTopicsBusy(false);
+    }
+  }, [organizer]);
+
+  useEffect(() => {
+    if (!editor || organizer) return;
+    const id = window.setTimeout(() => scanTopics(), 350);
+    return () => window.clearTimeout(id);
+  }, [editor, organizer, docKey, scanTopics]);
+
+  useEffect(() => () => topicsAbort.current?.abort(), []);
+
+  useEffect(() => {
     document.querySelector<HTMLElement>(".slash-menu button.is-active")?.scrollIntoView({ block: "nearest" });
   }, [slashIndex, slash?.query]);
 
   function insertVideo(video: ParsedVideo) {
     if (!editor) return;
-    editor.chain().focus().setVideoBlock(video).run();
+    editor
+      .chain()
+      .focus()
+      .setVideoBlock({
+        src: video.src,
+        kind: video.kind,
+        originUrl: watchUrl(video.kind, video.src),
+        startSeconds: video.startSeconds,
+      })
+      .run();
     setVideoOpen(false);
+    setVideoSeed("");
+  }
+
+  function insertImageFromVideo(src: string, name: string) {
+    if (!editor) return;
+    editor.chain().focus().setImage({ src, alt: name }).run();
+    setVideoOpen(false);
+    setVideoSeed("");
   }
 
   function insertFrameMove(embed: FrameMoveEmbed) {
@@ -768,8 +1117,35 @@ export default function NoteEditor({
 
   function insertReviewClip(clip: ReviewClip) {
     if (!editor) return;
-    editor.chain().focus().setVideoBlock({ src: clip.src, kind: clip.kind, width: clip.width }).run();
+    editor
+      .chain()
+      .focus()
+      .setVideoBlock({
+        src: clip.src,
+        kind: clip.kind,
+        width: clip.width,
+        originUrl: clip.originUrl,
+        startSeconds: clip.startSeconds,
+        endSeconds: clip.endSeconds,
+      })
+      .run();
     setReviewOpen(false);
+  }
+
+  async function exportNote() {
+    if (!editor || exporting) return;
+    setExporting(true);
+    try {
+      await downloadNotePdf({
+        html: editor.getHTML(),
+        title: label,
+        originUrl: exportOriginUrl,
+      });
+    } catch (err) {
+      setBusy(err instanceof Error ? err.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
   }
 
   function tableAction(fn: () => void) {
@@ -782,6 +1158,7 @@ export default function NoteEditor({
   let optionOffset = 0;
 
   return (
+    <div className={`notepad-shell${organizer ? " is-organizing" : ""}${compact ? " notepad-shell--compact" : ""}`}>
     <div className={`notepad${compact ? " notepad--compact" : ""}`}>
       <span className="visually-hidden">{label}</span>
       {inTable && editor ? (
@@ -808,6 +1185,18 @@ export default function NoteEditor({
           </button>
         </div>
       ) : null}
+      <NoteTopicsBar
+        topics={topics}
+        focusId={topicFocus}
+        busy={topicsBusy}
+        elapsed={topicsElapsed}
+        error={topicsError}
+        onFocus={setTopicFocus}
+        onClear={clearTopics}
+        onJump={jumpTopic}
+        highlightsOn={highlightsOn}
+        onHighlightsChange={setNoteHighlights}
+      />
       <EditorContent editor={editor} />
 
       {slash && filtered.length > 0 ? (
@@ -854,6 +1243,28 @@ export default function NoteEditor({
         </div>
       ) : null}
 
+      {sparkle && !organizer
+        ? createPortal(
+            <button
+              type="button"
+              className="note-sparkle"
+              style={{ top: sparkle.top, left: sparkle.left }}
+              aria-label="Organize notes"
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!editor) return;
+                const sel = readNoteSelection(editor);
+                if (sel) setOrganizer(sel);
+              }}
+            >
+              <SparkleIcon />
+              Organize
+            </button>,
+            document.body,
+          )
+        : null}
+
       <input
         ref={imageInputRef}
         type="file"
@@ -866,7 +1277,16 @@ export default function NoteEditor({
         }}
       />
 
-      <VideoInsertDialog open={videoOpen} onClose={() => setVideoOpen(false)} onInsert={insertVideo} />
+      <VideoInsertDialog
+        open={videoOpen}
+        initialUrl={videoSeed}
+        onClose={() => {
+          setVideoOpen(false);
+          setVideoSeed("");
+        }}
+        onInsert={insertVideo}
+        onInsertImage={insertImageFromVideo}
+      />
       <FrameDataInsertDialog
         open={framesOpen}
         preferredSlug={fighterSlug}
@@ -883,7 +1303,7 @@ export default function NoteEditor({
       ) : null}
 
       <p className="notepad__hint">
-        Type <kbd>/</kbd> for commands · <kbd>/framedata</kbd>
+        Type <kbd>/</kbd> for commands · highlight text to organize · topics highlight automatically · <kbd>/framedata</kbd>
         {reviewClipsFrom ? (
           <>
             {" "}
@@ -897,7 +1317,33 @@ export default function NoteEditor({
           </>
         ) : null}
         {busy ? <span className="notepad__busy">{busy}</span> : null}
+        <button
+          type="button"
+          className="notepad__export"
+          disabled={exporting}
+          onClick={() => void exportNote()}
+        >
+          {exporting ? "Building PDF…" : "Export PDF"}
+        </button>
       </p>
+    </div>
+    {organizer && editor ? (
+      <NotesOrganizer
+        key={`${organizer.from}-${organizer.to}`}
+        selection={organizer}
+        main={main}
+        opponent={fighterSlug}
+        onDecline={() => setOrganizer(null)}
+        onAppend={(html) => {
+          applyNoteHtml(editor, html, organizer, "append");
+          setOrganizer(null);
+        }}
+        onReplace={(html) => {
+          applyNoteHtml(editor, html, organizer, "replace");
+          setOrganizer(null);
+        }}
+      />
+    ) : null}
     </div>
   );
 }

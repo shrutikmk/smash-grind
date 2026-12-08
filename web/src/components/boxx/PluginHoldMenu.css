@@ -1,0 +1,68 @@
+.hold-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hold-menu legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.012em;
+  text-transform: uppercase;
+}
+
+.hold-menu__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hold-menu__row:empty {
+  display: none;
+}
+
+.hold-menu__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 3px 3px 8px;
+  border: 1px solid rgba(142, 180, 212, 0.55);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.hold-menu__chip button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hold-menu__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.hold-menu__hint--clash {
+  color: var(--loss);
+}

@@ -11,8 +11,8 @@
   max-height: 46vh;
   overflow: auto;
   margin: 0 0 12px;
-  border: 1px solid #222;
-  background: #0c0c0c;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .review-clip-dialog__group-label {
@@ -21,11 +21,11 @@
   z-index: 1;
   margin: 0;
   padding: 8px 10px 6px;
-  border-bottom: 1px solid #1a1c1e;
-  background: #101214;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
@@ -36,7 +36,7 @@
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-bottom: 1px solid #1a1c1e;
+  border-bottom: 1px solid var(--line);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -48,7 +48,7 @@
 
 .review-clip-dialog__list button.is-active,
 .review-clip-dialog__list button:hover {
-  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, #101214);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 16%, var(--panel));
 }
 
 .review-clip-dialog__thumb {
@@ -58,7 +58,7 @@
   width: 96px;
   height: 54px;
   overflow: hidden;
-  background: #08090b;
+  background: var(--panel);
 }
 
 .review-clip-dialog__thumb video,
@@ -71,7 +71,7 @@
 .review-clip-dialog__missing {
   color: var(--muted);
   font-size: 0.7rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
@@ -107,8 +107,8 @@
 
 .review-clip-dialog__empty kbd {
   padding: 0 4px;
-  border: 1px solid #2a2a2a;
-  background: #14161a;
+  border: 1px solid var(--line);
+  background: var(--panel);
   font: inherit;
   font-size: 0.85em;
 }

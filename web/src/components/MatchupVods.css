@@ -1,7 +1,7 @@
 .catalog {
   margin-top: 36px;
   padding-top: 28px;
-  border-top: 1px solid #1c1c1c;
+  border-top: 1px solid var(--line);
 }
 
 .catalog__head {
@@ -12,7 +12,7 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
@@ -22,6 +22,7 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1;
+  font-weight: 600;
 }
 
 .catalog__meta,
@@ -35,12 +36,12 @@
 
 .catalog__status {
   padding: 18px 16px;
-  border: 1px dashed #2a2a2a;
-  background: #0d0f12;
+  border: 1px dashed var(--line);
+  background: var(--panel);
 }
 
 .catalog__status.is-error {
-  color: #f0a0a0;
+  color: var(--loss);
 }
 
 .catalog__filters {
@@ -61,9 +62,9 @@
 .catalog__more,
 .catalog-card__add {
   padding: 8px 12px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
-  color: #c8cdd2;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
   font-size: 0.78rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -74,8 +75,8 @@
 .catalog__date input:focus,
 .catalog__more:hover,
 .catalog-card__add:hover {
-  border-color: #fff;
-  color: #fff;
+  border-color: var(--ink);
+  color: var(--ink);
 }
 
 .catalog__date,
@@ -84,7 +85,7 @@
   gap: 4px;
   color: var(--muted);
   font-size: 0.68rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
@@ -103,9 +104,9 @@
 .catalog__search input {
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
-  color: #c8cdd2;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
   font-size: 0.78rem;
 }
 
@@ -116,17 +117,17 @@
   left: 0;
   width: min(320px, 80vw);
   padding: 10px;
-  border: 1px solid #2a2a2a;
-  background: #101214;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 16px 40px rgba(var(--shadow-rgb), 0.120);
 }
 
 .catalog__pop input[type="search"] {
   width: 100%;
   margin-bottom: 8px;
   padding: 8px 10px;
-  border: 1px solid #2a2a2a;
-  background: #0c0c0c;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--ink);
 }
 
@@ -144,14 +145,14 @@
   align-items: center;
   gap: 8px;
   padding: 6px 4px;
-  color: #d0d4d8;
+  color: var(--ink-soft);
   font-size: 0.85rem;
   letter-spacing: 0;
   text-transform: none;
 }
 
 .catalog__pop label:hover {
-  color: #fff;
+  color: var(--ink);
 }
 
 .catalog__pop em {
@@ -171,14 +172,14 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: #c8cdd2;
+  color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
 .catalog__clear:hover {
-  color: #fff;
+  color: var(--ink);
 }
 
 .catalog__list {
@@ -195,8 +196,8 @@
   grid-template-columns: 148px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: stretch;
-  border: 1px solid #222;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .catalog-card.is-added {
@@ -205,7 +206,7 @@
 
 .catalog-card__thumb {
   display: block;
-  background: #08090b;
+  background: var(--panel);
   min-height: 84px;
 }
 
@@ -225,17 +226,17 @@
   margin: 0 0 8px;
   color: var(--muted);
   font-size: 0.68rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
 .catalog-card__src {
   margin-left: 8px;
   padding: 1px 6px;
-  border: 1px solid #2a2a2a;
-  color: #9aa3ab;
+  border: 1px solid var(--line);
+  color: var(--muted);
   font-size: 0.62rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
 }
 
 .catalog-card__players {
@@ -263,7 +264,7 @@
   height: 26px;
   border-radius: 50%;
   object-fit: cover;
-  background: #16181c;
+  background: var(--soft);
 }
 
 .catalog-card__heads img + img {
@@ -291,9 +292,9 @@
   display: flex;
   flex-direction: column;
   min-width: 180px;
-  border: 1px solid #2a2a2a;
-  background: #101214;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 16px 40px rgba(var(--shadow-rgb), 0.120);
 }
 
 .catalog-card__menu button,
@@ -302,15 +303,15 @@
   padding: 9px 12px;
   border: 0;
   background: transparent;
-  color: #d0d4d8;
+  color: var(--ink-soft);
   text-align: left;
   font-size: 0.82rem;
 }
 
 .catalog-card__menu button:hover,
 .catalog-card__menu a:hover {
-  color: #fff;
-  background: #16181c;
+  color: var(--ink);
+  background: var(--soft);
 }
 
 .catalog__more {

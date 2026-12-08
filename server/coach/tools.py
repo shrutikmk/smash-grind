@@ -49,6 +49,21 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "search_wiki",
+            "description": "Search SmashWiki Super Smash Bros. Ultimate character pages (how the kit works).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "fighter": {"type": "string", "description": "Fighter slug, e.g. donkey-kong"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "search_clips",
             "description": "Search clip/image citations from your notes by surrounding text.",
             "parameters": {
@@ -90,6 +105,8 @@ def run_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             return _lookup_move(args), True
         if name == "search_notes":
             return _search_notes(args), True
+        if name == "search_wiki":
+            return _search_wiki(args), True
         if name == "search_clips":
             return _search_clips(args), True
         if name == "get_matchup_record":
@@ -146,6 +163,23 @@ def _search_notes(args: dict[str, Any]) -> str:
     return spotlight("note", body)
 
 
+def _search_wiki(args: dict[str, Any]) -> str:
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "search_wiki requires query"
+    fighter = str(args.get("fighter") or "").strip().lower().replace("_", "-") or None
+    chunks = retrieve(
+        query,
+        opponent=fighter,
+        k=6,
+        kinds=["wiki"],
+    )
+    if not chunks:
+        return spotlight("wiki", "(no wiki hits)")
+    body = "\n\n".join(f"{c.citation}\n{c.text}" for c in chunks)
+    return spotlight("wiki", body)
+
+
 def _search_clips(args: dict[str, Any]) -> str:
     query = str(args.get("query") or "").strip()
     if not query:
@@ -162,7 +196,7 @@ def _matchup_record(args: dict[str, Any]) -> str:
     if not opponent:
         return "get_matchup_record requires opponent"
     if not STATS_DB.is_file():
-        return spotlight("stats", "No stats.sqlite yet — sync start.gg from /stats")
+        return spotlight("stats", "No stats.sqlite yet — sync start.gg from /practice")
     conn = sqlite3.connect(f"file:{STATS_DB}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
@@ -207,6 +241,7 @@ def execute_logged(name: str, args: dict[str, Any]) -> dict[str, Any]:
     required = {
         "lookup_move": ("fighter", "move"),
         "search_notes": ("query",),
+        "search_wiki": ("query",),
         "search_clips": ("query",),
         "get_matchup_record": ("opponent",),
     }.get(name, ())

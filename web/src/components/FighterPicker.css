@@ -1,0 +1,166 @@
+.fighter-picker {
+  position: relative;
+}
+
+.fighter-picker__head {
+  display: block;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: var(--panel);
+}
+
+.fighter-picker__head--empty {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+  background: var(--panel);
+  font-family: var(--font);
+  font-size: 0.58rem;
+  font-weight: 600;
+}
+
+.fighter-picker__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.fighter-picker__chips li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 2px 2px 4px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.fighter-picker__chips li span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.fighter-picker__chips .fighter-picker__head {
+  width: 22px;
+  height: 22px;
+}
+
+.fighter-picker__chips li button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.fighter-picker__chips li button:hover {
+  color: var(--ink);
+}
+
+.fighter-picker__check {
+  margin-left: auto;
+  color: var(--win);
+  font-size: 0.78rem;
+}
+
+.fighter-picker__pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+}
+
+.fighter-picker__pick:hover,
+.fighter-picker__pick[aria-expanded="true"] {
+  border-color: var(--line-strong);
+}
+
+.fighter-picker__pick em {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 0.78rem;
+}
+
+.fighter-picker__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 6;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 12px 28px rgba(var(--shadow-rgb), 0.120);
+}
+
+.fighter-picker input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.fighter-picker input:focus {
+  outline: 1px solid var(--accent);
+}
+
+.fighter-picker__hits {
+  max-height: 220px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.fighter-picker__hits button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  text-align: left;
+}
+
+.fighter-picker__hits button:hover,
+.fighter-picker__hits button.is-on {
+  background: var(--soft);
+}
+
+.fighter-picker--compact .fighter-picker__chips {
+  margin-bottom: 4px;
+}
+
+.fighter-picker--compact .fighter-picker__pick {
+  width: auto;
+  padding: 4px 8px;
+}
+
+.fighter-picker--compact .fighter-picker__menu {
+  left: auto;
+  width: min(280px, 70vw);
+}

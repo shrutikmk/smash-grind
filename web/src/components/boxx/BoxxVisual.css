@@ -7,6 +7,16 @@
   user-select: none;
 }
 
+.boxx-visual--flush {
+  max-width: none;
+  margin: 0;
+  border-radius: 8px;
+}
+
+.boxx-visual--static .boxx-visual__btn {
+  cursor: default;
+}
+
 .boxx-visual__shell {
   fill: #0d0f12;
   stroke: #2a323a;

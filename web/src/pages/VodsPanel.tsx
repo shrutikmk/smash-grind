@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Outlet, useNavigate, useOutletContext } from "react-router-dom";
 import MatchupVods from "../components/MatchupVods";
+import VodCharacterEditor from "../components/VodCharacterEditor";
 import VodDialog from "../components/VodDialog";
 import YoutubeCookiesDialog from "../components/YoutubeCookiesDialog";
-import { getMain, notesVodPath } from "../data/mains";
+import { getMain, notesVodPath, type MainSlug } from "../data/mains";
 import type { CatalogVod } from "../lib/catalog";
 import { libraryHasYoutube } from "../lib/catalog";
 import { useFighterVods } from "../lib/useFighterVods";
@@ -28,7 +29,7 @@ export default function VodsPanel() {
 }
 
 export function VodsQueue() {
-  const { fighter, main, storeId, vods, persist, reload, ensureLocal, toggleDone, removeVideo, removeCard, setCookiesOpen } =
+  const { fighter, main, storeId, vods, persist, reload, ensureLocal, toggleDone, removeVideo, removeCard, syncCharacters, setCookiesOpen } =
     useOutletContext<VodsOutlet>();
   const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -123,7 +124,10 @@ export function VodsQueue() {
               <li key={vod.id}>
                 <VodCard
                   vod={vod}
+                  main={main}
+                  fighterSlug={fighter.slug}
                   onOpen={() => navigate(notesVodPath(main, fighter.slug, vod.id))}
+                  onCharacters={(meSlugs, oppSlugs) => syncCharacters(vod, meSlugs, oppSlugs)}
                   onToggleDone={() => void toggleDone(vod)}
                   onDeleteVideo={() => void removeVideo(vod)}
                   onDeleteCard={() => setPendingDelete(vod)}
@@ -199,7 +203,10 @@ function makeVod(draft: {
 
 function VodCard({
   vod,
+  main,
+  fighterSlug,
   onOpen,
+  onCharacters,
   onToggleDone,
   onDeleteVideo,
   onDeleteCard,
@@ -207,7 +214,10 @@ function VodCard({
   onCookies,
 }: {
   vod: Vod;
+  main: MainSlug;
+  fighterSlug: string;
   onOpen: () => void;
+  onCharacters: (meSlugs: MainSlug[], oppSlugs: string[]) => void;
   onToggleDone: () => void;
   onDeleteVideo: () => void;
   onDeleteCard: () => void;
@@ -235,6 +245,13 @@ function VodCard({
           <StatusLine vod={vod} />
         </div>
       </button>
+      <div
+        className="vod-card__chars"
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <VodCharacterEditor vod={vod} main={main} fighterSlug={fighterSlug} onChange={onCharacters} />
+      </div>
       <div className="vod-card__tools">
         <label className="vod-card__done">
           <input type="checkbox" checked={vod.done} onChange={onToggleDone} />
@@ -253,7 +270,7 @@ function VodCard({
           ) : null}
           {vod.fileRemoved ? null : (
             <button type="button" onClick={onDeleteVideo}>
-              Remove file
+              Delete video
             </button>
           )}
           <button type="button" className="vod-card__danger" onClick={onDeleteCard}>
@@ -270,10 +287,7 @@ function StatusLine({ vod }: { vod: Vod }) {
     return <span className="vod-card__status">Video removed — notes and clips kept</span>;
   }
   if (vod.origin === "upload") {
-    return <span className="vod-card__status">{vod.done ? "Kept on disk" : "Local file"}</span>;
-  }
-  if (vod.done) {
-    return <span className="vod-card__status">Link only — local file removed</span>;
+    return <span className="vod-card__status">{vod.done ? "Done · kept on disk" : "Local file"}</span>;
   }
   if (vod.downloadStatus === "downloading") {
     return (
@@ -286,9 +300,9 @@ function StatusLine({ vod }: { vod: Vod }) {
     return <span className="vod-card__status is-error">Watch via link · {vod.downloadError || "download failed"}</span>;
   }
   if (vod.downloadStatus === "ready") {
-    return <span className="vod-card__status">Saved locally</span>;
+    return <span className="vod-card__status">{vod.done ? "Done · saved locally" : "Saved locally"}</span>;
   }
-  return <span className="vod-card__status">Queued</span>;
+  return <span className="vod-card__status">{vod.done ? "Done" : "Queued"}</span>;
 }
 
 function DeleteCardPrompt({

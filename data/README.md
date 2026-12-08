@@ -11,13 +11,15 @@ data/
     videos/{ab}/{id}.mp4     # uploaded note or VOD files
     clips/{ab}/{id}.mp4      # /clip cuts from a study VOD
   vods/
-    {ab}/{id}.mp4            # link-queue downloads (deleted when you mark Done)
+    {ab}/{id}.mp4            # link-queue downloads (kept when you mark Done; removed by Delete video)
   scratch/                   # ffmpeg / yt-dlp temp files; safe to empty
     clips/
     downloads/
   cache/yt-dlp/              # yt-dlp fragment cache (stays in-project)
   cookies/                   # Netscape cookies.txt exports
   framedata/                 # Ultimate Frame Data SQLite + GIFs
+  wiki/
+    {slug}.json              # SmashWiki SSBU character pages (CC-BY-SA, gitignored)
   catalog/                   # Smasharchives matchup cache (24h) + YouTube (6h) + start.gg VODs (6h)
     matchups/
     youtube/
@@ -28,6 +30,7 @@ data/
   stats/
     stats.sqlite             # start.gg set history, character cache, job resume
     lab.json                 # Practice inbox, per-main drills, training routines
+    practice-clocks.json     # Per-main practice countdowns (mirrors localStorage)
   coach/
     index.sqlite             # note + UFD + clip chunks (gitignored)
     traces.jsonl             # ask traces (gitignored)

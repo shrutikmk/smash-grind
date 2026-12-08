@@ -10,7 +10,7 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
@@ -21,14 +21,15 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1;
+  font-weight: 600;
 }
 
 .players__add {
   flex: 0 0 auto;
   width: 44px;
   height: 44px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--c1, var(--accent));
   font-size: 1.6rem;
   line-height: 1;
@@ -36,7 +37,7 @@
 
 .players__add:hover {
   border-color: var(--c1, var(--accent));
-  color: #fff;
+  color: var(--ink);
 }
 
 .players__empty {
@@ -45,10 +46,9 @@
   flex-direction: column;
   justify-content: center;
   padding: 28px 24px;
-  border: 1px dashed #2a2a2a;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0 12px, transparent 12px),
-    #0d0f12;
+  border: 1px dashed var(--line);
+  background: linear-gradient(90deg, rgba(var(--wash-rgb), 0.090) 0 12px, transparent 12px),
+    var(--panel);
 }
 
 .players__empty p {
@@ -70,8 +70,8 @@
 .player-card {
   display: flex;
   flex-direction: column;
-  border: 1px solid #222;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
   min-height: 100%;
 }
 
@@ -92,13 +92,13 @@
   place-items: center;
   width: 56px;
   height: 56px;
-  border: 1px solid color-mix(in srgb, var(--c1, var(--accent)) 40%, #222);
-  background:
-    radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c1, var(--accent)) 28%, #14161a), #08090b 72%);
-  color: #fff;
+  border: 1px solid color-mix(in srgb, var(--c1, var(--accent)) 40%, var(--line));
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c1, var(--accent)) 28%, var(--panel)), var(--panel) 72%);
+  color: var(--ink);
   font-family: var(--font);
   font-size: 1.15rem;
   letter-spacing: 0.06em;
+  font-weight: 600;
 }
 
 .player-card__body h3 {
@@ -135,7 +135,7 @@
 }
 
 .player-card__tools button:hover {
-  color: #fff;
+  color: var(--ink);
 }
 
 .player-sheet__bar {
@@ -145,7 +145,7 @@
   gap: 12px;
   margin: 0 0 8px;
   padding: 0 0 12px;
-  border-bottom: 1px solid #1c1c1c;
+  border-bottom: 1px solid var(--line);
 }
 
 .player-sheet__back {
@@ -155,17 +155,17 @@
   width: 36px;
   height: 36px;
   margin-top: 2px;
-  border: 1px solid #2a2a2a;
-  background: #08090b;
-  color: #d0d4d8;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink-soft);
   font-size: 1.15rem;
   line-height: 1;
   text-decoration: none;
 }
 
 .player-sheet__back:hover {
-  border-color: #fff;
-  color: #fff;
+  border-color: var(--ink);
+  color: var(--ink);
 }
 
 .player-sheet__title {
@@ -191,7 +191,7 @@
 }
 
 .player-sheet__remove:hover {
-  color: #f0a0a0;
+  color: var(--loss);
 }
 
 .video-dialog__field {
@@ -204,6 +204,6 @@
   margin-bottom: 6px;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }

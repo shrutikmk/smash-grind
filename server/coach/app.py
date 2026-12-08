@@ -12,13 +12,15 @@ from pydantic import BaseModel, Field
 
 from .ask import ask, ask_stream_events
 from .embed import embed_status
-from .index import index_stats, rebuild_index, reindex_store
+from .index import index_stats, rebuild_if_stale, rebuild_index, reindex_store
 from .llm import chat_completion, how_to_start, try_discover
 from .metrics import snapshot as metrics_snapshot
+from .organize import organize_stream_events
 from .paths import ensure_coach_dirs
 from .queue import AskBusy, acquire_ask_slot
 from .retrieve import retrieve
 from .threads import load_thread, save_thread
+from .topics import scan_topics
 
 HOST = os.environ.get("SMASH_GRIND_COACH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SMASH_GRIND_COACH_PORT", "5195"))
@@ -35,7 +37,7 @@ class RetrieveBody(BaseModel):
     query: str = Field(..., min_length=1)
     main: str | None = None
     opponent: str | None = None
-    k: int = 8
+    k: int = 10
 
 
 class AskBody(BaseModel):
@@ -45,6 +47,25 @@ class AskBody(BaseModel):
     history: list[dict[str, str]] = Field(default_factory=list)
     stream: bool = False
     use_tools: bool = True
+
+
+class OrganizeBody(BaseModel):
+    selection_html: str = ""
+    selection_text: str = Field(..., min_length=1)
+    main: str | None = None
+    opponent: str | None = None
+    stream: bool = False
+
+
+class TopicPassage(BaseModel):
+    id: str
+    text: str = Field(..., min_length=1)
+
+
+class TopicsBody(BaseModel):
+    passages: list[TopicPassage] = Field(..., min_length=1)
+    main: str | None = None
+    opponent: str | None = None
 
 
 class ReindexBody(BaseModel):
@@ -60,6 +81,7 @@ class ThreadBody(BaseModel):
 @app.on_event("startup")
 def _startup() -> None:
     ensure_coach_dirs()
+    rebuild_if_stale()
 
 
 @app.get("/api/coach/health")
@@ -127,6 +149,34 @@ def reindex_endpoint(body: ReindexBody | None = None):
     return rebuild_index()
 
 
+@app.post("/api/coach/organize")
+async def organize_endpoint(body: OrganizeBody):
+    return StreamingResponse(
+        _ndjson_organize_queued(body),
+        media_type="application/x-ndjson",
+    )
+
+
+@app.post("/api/coach/topics")
+async def topics_endpoint(body: TopicsBody):
+    try:
+        async with acquire_ask_slot(timeout=90.0):
+            import asyncio
+
+            return await asyncio.to_thread(
+                scan_topics,
+                [p.model_dump() for p in body.passages],
+                main=body.main,
+                opponent=body.opponent,
+            )
+    except AskBusy as exc:
+        return JSONResponse(
+            status_code=429,
+            content={"error": "busy", "detail": str(exc)},
+            headers={"Retry-After": str(int(exc.retry_after))},
+        )
+
+
 @app.post("/api/coach/ask")
 async def ask_endpoint(body: AskBody, request: Request):
     want_stream = body.stream or (request.headers.get("accept") or "").startswith(
@@ -170,6 +220,48 @@ async def _ndjson_ask_queued(body: AskBody):
             {"type": "error", "error": "busy", "retry_after": exc.retry_after},
             ensure_ascii=False,
         ) + "\n"
+
+
+async def _ndjson_organize_queued(body: OrganizeBody):
+    import asyncio
+
+    try:
+        async with acquire_ask_slot(timeout=90.0):
+            async for line in _ndjson_organize(body):
+                yield line
+    except AskBusy as exc:
+        yield json.dumps(
+            {"type": "error", "error": "busy", "retry_after": exc.retry_after},
+            ensure_ascii=False,
+        ) + "\n"
+
+
+async def _ndjson_organize(body: OrganizeBody):
+    import asyncio
+
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def run():
+        try:
+            for event in organize_stream_events(
+                selection_html=body.selection_html,
+                selection_text=body.selection_text,
+                main=body.main,
+                opponent=body.opponent,
+            ):
+                queue.put_nowait(event)
+        except Exception as exc:  # noqa: BLE001
+            queue.put_nowait({"type": "error", "error": str(exc)})
+        finally:
+            queue.put_nowait(None)
+
+    loop = asyncio.get_event_loop()
+    loop.run_in_executor(None, run)
+    while True:
+        event = await queue.get()
+        if event is None:
+            break
+        yield json.dumps(event, ensure_ascii=False) + "\n"
 
 
 async def _ndjson_ask(body: AskBody):

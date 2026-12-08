@@ -1,5 +1,5 @@
 import { getFighter } from "../data/fighters";
-import { parseStoreId, type MainSlug } from "../data/mains";
+import { isMainSlug, parseStoreId, storeId, type MainSlug } from "../data/mains";
 import { scheduleStoreFlush } from "./diskStore";
 
 const VODS_CHANGED = "smash-grind.vods-changed";
@@ -37,6 +37,16 @@ export type Vod = {
   resumeSeconds?: number;
   /** Main video file was deleted; the card, notes, and clips stay. */
   fileRemoved?: boolean;
+  /** start.gg set this review was created from. */
+  setId?: string;
+  tournamentId?: string;
+  tournamentName?: string;
+  /** Your character(s) for this review. */
+  meSlugs?: string[];
+  /** Opponent character(s) — e.g. Pyra/Mythra + Sora vs the same player. */
+  oppSlugs?: string[];
+  /** Links copies of the same review across matchup stores when there is no start.gg setId. */
+  groupId?: string;
 };
 
 const PREFIX = "smash-grind.vods";
@@ -69,6 +79,16 @@ function normalizeResume(value: unknown): number | undefined {
   return Math.round(value * 10) / 10;
 }
 
+function uniqueSlugs(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" && raw ? [raw] : [];
+  const out: string[] = [];
+  for (const item of list) {
+    const fighter = getFighter(String(item || ""));
+    if (fighter && !out.includes(fighter.slug)) out.push(fighter.slug);
+  }
+  return out;
+}
+
 function normalize(raw: Vod): Vod {
   return {
     ...raw,
@@ -81,7 +101,25 @@ function normalize(raw: Vod): Vod {
     downloadText: raw.downloadText ?? "",
     resumeSeconds: normalizeResume(raw.resumeSeconds),
     fileRemoved: Boolean(raw.fileRemoved),
+    setId: typeof raw.setId === "string" && raw.setId ? raw.setId : undefined,
+    tournamentId: typeof raw.tournamentId === "string" && raw.tournamentId ? raw.tournamentId : undefined,
+    tournamentName: typeof raw.tournamentName === "string" && raw.tournamentName ? raw.tournamentName : undefined,
+    meSlugs: uniqueSlugs(raw.meSlugs).length ? uniqueSlugs(raw.meSlugs) : undefined,
+    oppSlugs: uniqueSlugs(raw.oppSlugs).length ? uniqueSlugs(raw.oppSlugs) : undefined,
+    groupId: typeof raw.groupId === "string" && raw.groupId ? raw.groupId : undefined,
   };
+}
+
+export function vodMeSlugs(vod: Vod, fallback: MainSlug): MainSlug[] {
+  const slugs = uniqueSlugs(vod.meSlugs).filter(isMainSlug);
+  return slugs.length ? slugs : [fallback];
+}
+
+export function vodOppSlugs(vod: Vod, fallback: string): string[] {
+  const slugs = uniqueSlugs(vod.oppSlugs);
+  if (slugs.length) return slugs;
+  const fighter = getFighter(fallback);
+  return fighter ? [fighter.slug] : [];
 }
 
 export function listVods(slug: string): Vod[] {
@@ -106,7 +144,7 @@ export type QueuedVod = {
   fighterSlug: string;
 };
 
-export function listPendingVods(): QueuedVod[] {
+function listStoredVods(): QueuedVod[] {
   const prefix = `${PREFIX}.`;
   const queued: QueuedVod[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
@@ -116,11 +154,167 @@ export function listPendingVods(): QueuedVod[] {
     const parsed = parseStoreId(id);
     if (!parsed || !getFighter(parsed.fighterSlug)) continue;
     for (const vod of listVods(id)) {
-      if (!vod.done) queued.push({ vod, ...parsed });
+      queued.push({ vod, ...parsed });
     }
   }
   queued.sort((a, b) => b.vod.createdAt - a.vod.createdAt);
   return queued;
+}
+
+export function libraryVodTitle(id: string): string | undefined {
+  const hit = listStoredVods().find((item) => item.vod.id === id);
+  const title = hit?.vod.title?.trim();
+  return title || undefined;
+}
+
+export function listPendingVods(): QueuedVod[] {
+  return listStoredVods().filter((item) => !item.vod.done);
+}
+
+export function listVodsForSet(setId: string): QueuedVod[] {
+  if (!setId) return [];
+  return listStoredVods().filter((item) => item.vod.setId === setId);
+}
+
+export function createLinkedVod(
+  slug: string,
+  draft: {
+    title: string;
+    url: string;
+    platform?: string;
+    thumbnail?: string;
+    durationLabel?: string;
+    embedUrl?: string;
+    timestamps: VodTimestamp[];
+    setId?: string;
+    tournamentId?: string;
+    tournamentName?: string;
+    meSlugs?: string[];
+    oppSlugs?: string[];
+    groupId?: string;
+  },
+): Vod {
+  const vod: Vod = {
+    id: newVodId(),
+    title: draft.title,
+    createdAt: Date.now(),
+    done: false,
+    origin: "link",
+    url: draft.url,
+    platform: draft.platform,
+    thumbnail: draft.thumbnail,
+    durationLabel: draft.durationLabel,
+    embedUrl: draft.embedUrl,
+    timestamps: draft.timestamps.filter(isTimestamp),
+    downloadStatus: "idle",
+    downloadPercent: 0,
+    downloadText: "",
+    setId: draft.setId,
+    tournamentId: draft.tournamentId,
+    tournamentName: draft.tournamentName,
+    meSlugs: uniqueSlugs(draft.meSlugs).length ? uniqueSlugs(draft.meSlugs) : undefined,
+    oppSlugs: uniqueSlugs(draft.oppSlugs).length ? uniqueSlugs(draft.oppSlugs) : undefined,
+    groupId: draft.groupId || undefined,
+  };
+  upsertVod(slug, vod);
+  return vod;
+}
+
+function pairKey(main: MainSlug, opp: string): string {
+  return `${main}::${opp}`;
+}
+
+function listRelatedVods(vod: Vod): QueuedVod[] {
+  const all = listStoredVods();
+  if (vod.setId) return all.filter((item) => item.vod.setId === vod.setId);
+  if (vod.groupId) {
+    return all.filter((item) => item.vod.groupId === vod.groupId || item.vod.id === vod.groupId);
+  }
+  return all.filter((item) => item.vod.id === vod.id);
+}
+
+export type VodCharacterRemoval = {
+  store: string;
+  vod: Vod;
+};
+
+/** Update character labels on a review and keep per-matchup copies in sync. */
+export function syncVodCharacters(
+  currentStore: string,
+  vod: Vod,
+  meSlugs: string[],
+  oppSlugs: string[],
+): { vods: Vod[]; removed: VodCharacterRemoval[] } {
+  const parsed = parseStoreId(currentStore);
+  if (!parsed) return { vods: listVods(currentStore), removed: [] };
+
+  const mes = uniqueSlugs(meSlugs).filter(isMainSlug);
+  const opps = uniqueSlugs(oppSlugs);
+  const nextMe = mes.length ? mes : [parsed.main];
+  const nextOpp = opps.length ? opps : vodOppSlugs(vod, parsed.fighterSlug);
+  const groupId = vod.setId ? vod.groupId : vod.groupId || vod.id;
+  const labels: Pick<Vod, "meSlugs" | "oppSlugs" | "groupId"> = {
+    meSlugs: nextMe,
+    oppSlugs: nextOpp,
+    groupId: vod.setId ? vod.groupId : groupId,
+  };
+
+  const canClone = vod.origin === "link" && Boolean(vod.url);
+  if (!canClone) {
+    return { vods: upsertVod(currentStore, { ...vod, ...labels }), removed: [] };
+  }
+
+  const desired = new Set<string>();
+  for (const me of nextMe) {
+    for (const opp of nextOpp) desired.add(pairKey(me, opp));
+  }
+
+  const byPair = new Map<string, QueuedVod>();
+  byPair.set(pairKey(parsed.main, parsed.fighterSlug), {
+    vod,
+    main: parsed.main,
+    fighterSlug: parsed.fighterSlug,
+  });
+  for (const item of listRelatedVods({ ...vod, ...labels })) {
+    const key = pairKey(item.main, item.fighterSlug);
+    if (item.vod.id === vod.id || !byPair.has(key)) byPair.set(key, item);
+  }
+
+  const removed: VodCharacterRemoval[] = [];
+  for (const [key, item] of byPair) {
+    if (!desired.has(key)) continue;
+    upsertVod(storeId(item.main, item.fighterSlug), { ...item.vod, ...labels });
+  }
+
+  for (const me of nextMe) {
+    for (const opp of nextOpp) {
+      if (byPair.has(pairKey(me, opp))) continue;
+      createLinkedVod(storeId(me, opp), {
+        title: vod.title,
+        url: vod.url || "",
+        platform: vod.platform,
+        thumbnail: vod.thumbnail,
+        durationLabel: vod.durationLabel,
+        embedUrl: vod.embedUrl,
+        timestamps: vod.timestamps,
+        setId: vod.setId,
+        tournamentId: vod.tournamentId,
+        tournamentName: vod.tournamentName,
+        meSlugs: nextMe,
+        oppSlugs: nextOpp,
+        groupId: labels.groupId,
+      });
+    }
+  }
+
+  for (const [key, item] of byPair) {
+    if (desired.has(key)) continue;
+    const sid = storeId(item.main, item.fighterSlug);
+    removeVod(sid, item.vod.id);
+    removed.push({ store: sid, vod: item.vod });
+  }
+
+  return { vods: listVods(currentStore), removed };
 }
 
 export function subscribeVodsChanged(onChange: () => void): () => void {
@@ -160,6 +354,22 @@ export function upsertVod(slug: string, vod: Vod): Vod[] {
   const next = index >= 0 ? current.map((item) => (item.id === vod.id ? vod : item)) : [vod, ...current];
   saveList(slug, next);
   return next;
+}
+
+/** Rename a review. Copies of the same set or group pick up the same title. */
+export function renameVod(storeKey: string, vodId: string, title: string): Vod[] {
+  const current = listVods(storeKey);
+  const vod = current.find((item) => item.id === vodId);
+  if (!vod) return current;
+  const nextTitle = title.trim();
+  if (!nextTitle || nextTitle === vod.title) return current;
+
+  for (const item of listRelatedVods(vod)) {
+    const sid = storeId(item.main, item.fighterSlug);
+    if (sid === storeKey && item.vod.id === vod.id) continue;
+    upsertVod(sid, { ...item.vod, title: nextTitle });
+  }
+  return upsertVod(storeKey, { ...vod, title: nextTitle });
 }
 
 export function removeVod(slug: string, id: string): Vod[] {

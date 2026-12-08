@@ -60,7 +60,19 @@ HOLD_ENUM = {
     "x": "STUDIO_HOLD_X",
     "z": "STUDIO_HOLD_Z",
     "ls": "STUDIO_HOLD_LS",
+    "cLeft": "STUDIO_HOLD_CLEFT",
 }
+
+# Chords the controller already uses for the old single-button slots.
+LEGACY_CHORDS: dict[str, list[str]] = {
+    "none": [],
+    "y": ["y"],
+    "x": ["a", "x", "y"],
+    "z": ["b", "x", "z"],
+    "ls": ["ls", "ms"],
+}
+LEGACY_HOLD_BY_CHORD = {frozenset(buttons): name for name, buttons in LEGACY_CHORDS.items()}
+LEGACY_HOLD_BY_CHORD[frozenset(["cLeft"])] = "cLeft"
 
 KIND_ENUM = {
     "default": "STUDIO_BEHAVIOR_DEFAULT",
@@ -101,33 +113,87 @@ def _frame_expr(frame: dict[str, Any]) -> str:
     return f"{{ {stick}, {dig} }}"
 
 
-def default_roa_profile(plugin_hold: str = "none", profile_id: str = "new", name: str = "New profile") -> dict[str, Any]:
+def canonical_chord(buttons: list[str]) -> list[str]:
+    chosen = set(buttons)
+    return [name for name in BUTTON_ORDER if name in chosen]
+
+
+def profile_chord(profile: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Return the plug-in chord and any problems with how it was stored."""
+    raw = profile.get("pluginButtons", None)
+    if raw is None:
+        legacy = profile.get("pluginHold", "none")
+        if legacy not in LEGACY_CHORDS:
+            return [], [f"invalid pluginHold {legacy!r}"]
+        return list(LEGACY_CHORDS[legacy]), []
+    if not isinstance(raw, list):
+        return [], ["pluginButtons must be an array"]
+    errors: list[str] = []
+    seen: list[str] = []
+    for name in raw:
+        if name not in BUTTON_ORDER:
+            errors.append(f"unknown plugin button {name!r}")
+        elif name in seen:
+            errors.append(f"duplicate plugin button {name!r}")
+        else:
+            seen.append(name)
+    return canonical_chord(seen), errors
+
+
+def _plugin_mask(buttons: list[str]) -> int:
+    mask = 0
+    for name in buttons:
+        mask |= 1 << BUTTON_ORDER.index(name)
+    return mask
+
+
+def _hold_enum(buttons: list[str]) -> str:
+    return HOLD_ENUM[LEGACY_HOLD_BY_CHORD.get(frozenset(buttons), "none")]
+
+
+def default_roa_profile(
+    plugin_hold: str = "none",
+    profile_id: str = "new",
+    name: str = "New profile",
+    plugin_buttons: list[str] | None = None,
+) -> dict[str, Any]:
     """RoA/Generic base with no macros — used when creating a new studio profile."""
+    chord = canonical_chord(plugin_buttons) if plugin_buttons is not None else list(LEGACY_CHORDS.get(plugin_hold, []))
     return {
         "id": profile_id,
         "name": name,
-        "pluginHold": plugin_hold,
+        "pluginButtons": chord,
         "buttons": {},
     }
+
+
+def _active_profiles(profiles: list[Any]) -> list[dict[str, Any]]:
+    return [p for p in profiles if isinstance(p, dict) and not p.get("archived")]
 
 
 def validate_studio(doc: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     profiles = doc.get("profiles")
-    if not isinstance(profiles, list) or not profiles:
-        errors.append("profiles must be a non-empty array")
+    if not isinstance(profiles, list):
+        errors.append("profiles must be an array")
         return errors
-    if len(profiles) > MAX_PROFILES:
-        errors.append(f"at most {MAX_PROFILES} profiles")
-    holds_seen: set[str] = set()
+    active = _active_profiles(profiles)
+    if len(active) > MAX_PROFILES:
+        errors.append(f"at most {MAX_PROFILES} active profiles")
+    holds_seen: set[tuple[str, ...]] = set()
     for i, profile in enumerate(profiles):
-        hold = profile.get("pluginHold", "none")
-        if hold not in HOLD_ENUM:
-            errors.append(f"profile[{i}]: invalid pluginHold {hold!r}")
-        elif hold != "none":
-            if hold in holds_seen:
-                errors.append(f"duplicate pluginHold {hold!r}")
-            holds_seen.add(hold)
+        if not isinstance(profile, dict):
+            errors.append(f"profile[{i}]: must be an object")
+            continue
+        archived = bool(profile.get("archived"))
+        chord, chord_errors = profile_chord(profile)
+        for message in chord_errors:
+            errors.append(f"profile[{i}]: {message}")
+        if chord and not archived:
+            key = tuple(chord)
+            if key in holds_seen:
+                errors.append(f"profile[{i}]: plug-in hold {' + '.join(chord)} already used")
+            holds_seen.add(key)
         buttons = profile.get("buttons") or {}
         if not isinstance(buttons, dict):
             errors.append(f"profile[{i}]: buttons must be an object")
@@ -155,29 +221,68 @@ def validate_studio(doc: dict[str, Any]) -> list[str]:
                 target = beh.get("remapTo", "a")
                 if target not in REMAP_TO_BIT:
                     errors.append(f"profile[{i}].{btn}: bad remapTo {target!r}")
+        trigger_seen: set[tuple[str, ...]] = set()
+        for btn, beh in (buttons.items() if isinstance(buttons, dict) else []):
+            if isinstance(beh, dict) and beh.get("kind", "default") != "default":
+                trigger_seen.add((btn,))
+        raw_chords = profile.get("chords") or []
+        if not isinstance(raw_chords, list):
+            errors.append(f"profile[{i}]: chords must be an array")
+            continue
+        for j, chord_macro in enumerate(raw_chords):
+            if not isinstance(chord_macro, dict):
+                errors.append(f"profile[{i}].chords[{j}]: must be an object")
+                continue
+            trigger = chord_macro.get("trigger") or []
+            if not isinstance(trigger, list) or len(trigger) < 2:
+                errors.append(f"profile[{i}].chords[{j}]: trigger needs at least two buttons")
+                continue
+            names: list[str] = []
+            bad = False
+            for name in trigger:
+                if name not in BUTTON_ORDER:
+                    errors.append(f"profile[{i}].chords[{j}]: unknown button {name!r}")
+                    bad = True
+                elif name not in names:
+                    names.append(name)
+            if bad:
+                continue
+            key = tuple(canonical_chord(names))
+            if key in trigger_seen:
+                errors.append(f"profile[{i}].chords[{j}]: trigger {' + '.join(key)} already used")
+            trigger_seen.add(key)
+            kind = chord_macro.get("kind", "holdLoop")
+            if kind not in ("holdLoop", "oneShot", "remap"):
+                errors.append(f"profile[{i}].chords[{j}]: invalid kind {kind!r}")
+            if kind in ("holdLoop", "oneShot") and not (chord_macro.get("frames") or []):
+                errors.append(f"profile[{i}].chords[{j}]: {kind} needs frames")
     return errors
 
 
+def _hold_index(profiles: list[dict[str, Any]], hold_name: str) -> int:
+    if hold_name == "none":
+        return 0
+    want = HOLD_ENUM[hold_name]
+    for index, profile in enumerate(profiles):
+        chord, _errors = profile_chord(profile)
+        if _hold_enum(chord) == want:
+            return index
+    return 0
+
+
 def generate_header(doc: dict[str, Any]) -> str:
-    profiles = doc["profiles"]
-    # Cap to 4 plugin-hold slots for firmware (Y/X/Z/LS). Extra "none" profiles ignored for hold table.
-    hold_order = ["y", "x", "z", "ls"]
-    by_hold: dict[str, dict[str, Any]] = {}
-    for p in profiles:
-        h = p.get("pluginHold", "none")
-        if h in hold_order and h not in by_hold:
-            by_hold[h] = p
-    ordered: list[dict[str, Any]] = []
-    for h in hold_order:
-        if h in by_hold:
-            ordered.append(by_hold[h])
-        else:
-            ordered.append(default_roa_profile(h, f"empty-{h}", f"{h.upper()} (empty)"))
+    profiles = _active_profiles(list(doc.get("profiles") or []))
+    # Archived profiles stay in studio.json and are left out of the UF2.
+    # Every active profile is a boot slot. An empty chord is never selected on plug-in.
+    if not profiles:
+        profiles = [default_roa_profile("none", "empty", "Empty")]
+    ordered = profiles
 
     frames: list[str] = []
     profile_blocks: list[str] = []
+    chord_blocks: list[str] = []
 
-    for profile in ordered:
+    for profile_index, profile in enumerate(ordered):
         buttons = profile.get("buttons") or {}
         beh_lines: list[str] = []
         for btn in BUTTON_ORDER:
@@ -195,16 +300,40 @@ def generate_header(doc: dict[str, Any]) -> str:
                 beh_lines.append(f"{{ STUDIO_BEHAVIOR_REMAP, {remap_to}, 0, 0 }}")
             else:
                 beh_lines.append("{ STUDIO_BEHAVIOR_DEFAULT, 0, 0, 0 }")
-        hold_e = HOLD_ENUM[profile.get("pluginHold", "none")]
+        chord, _errors = profile_chord(profile)
+        hold_e = _hold_enum(chord)
+        mask = _plugin_mask(chord)
         btn_joined = ",\n            ".join(beh_lines)
         profile_blocks.append(
             f"""    {{
         {hold_e},
+        0x{mask:X}u,
         {{
             {btn_joined},
         }},
     }}"""
         )
+        for chord_macro in profile.get("chords") or []:
+            if not isinstance(chord_macro, dict):
+                continue
+            trigger = canonical_chord(list(chord_macro.get("trigger") or []))
+            if len(trigger) < 2:
+                continue
+            kind = chord_macro.get("kind", "holdLoop")
+            chord_mask = _plugin_mask(trigger)
+            if kind in ("holdLoop", "oneShot"):
+                frs = list(chord_macro.get("frames") or [])[:MAX_FRAMES]
+                offset = len(frames)
+                for fr in frs:
+                    frames.append(_frame_expr(fr))
+                chord_blocks.append(
+                    f"    {{ {profile_index}, 0x{chord_mask:X}u, {KIND_ENUM[kind]}, 0, {len(frs)}, {offset} }}"
+                )
+            elif kind == "remap":
+                remap_to = REMAP_TO_BIT.get(chord_macro.get("remapTo", "a"), 0)
+                chord_blocks.append(
+                    f"    {{ {profile_index}, 0x{chord_mask:X}u, STUDIO_BEHAVIOR_REMAP, {remap_to}, 0, 0 }}"
+                )
 
     if not frames:
         frames.append("{ STUDIO_STICK_NEUTRAL, 0 }")
@@ -212,6 +341,14 @@ def generate_header(doc: dict[str, Any]) -> str:
     frame_joined = ",\n    ".join(frames)
     profile_joined = ",\n".join(profile_blocks)
     count = len(ordered)
+    chord_count = len(chord_blocks)
+    if not chord_blocks:
+        chord_blocks.append("    { 0, 0, 0, 0, 0, 0 }")
+    chord_joined = ",\n".join(chord_blocks)
+    hold_cases = "\n".join(
+        f"        case {HOLD_ENUM[name]}:\n            return {_hold_index(ordered, name)};"
+        for name in ("y", "x", "z", "ls", "cLeft")
+    )
 
     return f"""#ifndef _MODES_STUDIO_PROFILES_HPP
 #define _MODES_STUDIO_PROFILES_HPP
@@ -286,6 +423,7 @@ enum StudioPluginHold : uint8_t {{
     STUDIO_HOLD_X = 2,
     STUDIO_HOLD_Z = 3,
     STUDIO_HOLD_LS = 4,
+    STUDIO_HOLD_CLEFT = 5,
 }};
 
 struct StudioFrame {{
@@ -302,6 +440,7 @@ struct StudioButtonBehavior {{
 
 struct StudioProfile {{
     uint8_t plugin_hold;
+    uint32_t plugin_mask;
     StudioButtonBehavior buttons[STUDIO_BUTTON_COUNT];
 }};
 
@@ -313,16 +452,44 @@ static constexpr StudioProfile g_studio_profiles[STUDIO_PROFILE_COUNT] = {{
 {profile_joined},
 }};
 
+struct StudioChordMacro {{
+    uint8_t profile;
+    uint32_t trigger_mask;
+    uint8_t kind;
+    uint8_t remap_to;
+    uint8_t frame_count;
+    uint8_t frame_offset;
+}};
+
+static constexpr uint8_t STUDIO_CHORD_COUNT = {chord_count};
+static constexpr StudioChordMacro g_studio_chords[] = {{
+{chord_joined},
+}};
+
+// Longest fully-held chord wins, so L+R is chosen over L when both are held.
+static constexpr int studio_match_boot(uint32_t held) {{
+    int best = -1;
+    int best_bits = -1;
+    for (uint8_t i = 0; i < STUDIO_PROFILE_COUNT; i++) {{
+        uint32_t need = g_studio_profiles[i].plugin_mask;
+        if (need == 0 || (held & need) != need) {{
+            continue;
+        }}
+        int bits = 0;
+        for (uint32_t n = need; n; n >>= 1) {{
+            bits += (int)(n & 1u);
+        }}
+        if (bits > best_bits) {{
+            best = (int)i;
+            best_bits = bits;
+        }}
+    }}
+    return best;
+}}
+
 static constexpr uint8_t studio_profile_for_hold(StudioPluginHold hold) {{
     switch (hold) {{
-        case STUDIO_HOLD_Y:
-            return 0;
-        case STUDIO_HOLD_X:
-            return 1;
-        case STUDIO_HOLD_Z:
-            return 2;
-        case STUDIO_HOLD_LS:
-            return 3;
+{hold_cases}
         default:
             return 0;
     }}

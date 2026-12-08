@@ -12,20 +12,21 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1;
+  font-weight: 600;
 }
 
 .fd__kicker {
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
 .fd__lede {
   margin: 0;
   max-width: 40rem;
-  color: #c8cdd2;
+  color: var(--muted);
   line-height: 1.5;
 }
 
@@ -45,10 +46,10 @@
 .fd__forms button,
 .fd__jump button {
   padding: 7px 12px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--muted);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
   font-size: 0.75rem;
 }
@@ -56,12 +57,12 @@
 .fd__forms button:hover,
 .fd__jump button:hover,
 .fd__forms button.is-active {
-  color: #fff;
-  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, #fff);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, var(--ink));
 }
 
 .fd__forms button.is-active {
-  background: color-mix(in srgb, var(--c1, var(--accent)) 18%, #0d0f12);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 18%, var(--panel));
 }
 
 .fd__tools {
@@ -74,8 +75,8 @@
 .fd__tools input[type="search"] {
   flex: 1 1 240px;
   padding: 8px 12px;
-  border: 1px solid #222;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--ink);
 }
 
@@ -89,7 +90,7 @@
   gap: 8px;
   color: var(--muted);
   font-size: 0.78rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
 }
 
@@ -102,17 +103,18 @@
   margin: 0 0 8px;
   font-family: var(--font);
   font-size: 1rem;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: #fff;
+  color: var(--ink);
   border-left: 3px solid var(--c1, var(--accent));
   padding-left: 10px;
+  font-weight: 600;
 }
 
 .fd__scroll {
   overflow-x: auto;
   border: 1px solid var(--line);
-  background: #0b0c0f;
+  background: var(--panel);
 }
 
 .fd__table {
@@ -128,39 +130,39 @@
   text-align: left;
   vertical-align: top;
   white-space: nowrap;
-  border-bottom: 1px solid #16181c;
+  border-bottom: 1px solid var(--line);
 }
 
 .fd__table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #101318;
+  background: var(--panel);
   color: var(--muted);
   font-size: 0.66rem;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
 .fd__table tbody th {
   font-weight: 600;
-  color: #fff;
+  color: var(--ink);
 }
 
 .fd__table tbody tr:hover td,
 .fd__table tbody tr:hover th {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(var(--wash-rgb), 0.090);
 }
 
 .fd__table tr.is-open td,
 .fd__table tr.is-open th {
-  background: color-mix(in srgb, var(--c1, var(--accent)) 12%, #0b0c0f);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 12%, var(--panel));
 }
 
 .fd__table td {
-  color: #d7dbe0;
+  color: var(--ink-soft);
 }
 
 /* Notes run long; let them wrap instead of stretching the table. */
@@ -204,7 +206,7 @@
 
 .fd__gif-row td {
   white-space: normal;
-  background: #08090b;
+  background: var(--panel);
   padding: 12px 10px;
 }
 
@@ -225,7 +227,7 @@
 
 .fd__card {
   border: 1px solid var(--line);
-  background: #0b0c0f;
+  background: var(--panel);
   padding: 12px;
 }
 
@@ -233,8 +235,9 @@
   margin: 0;
   font-family: var(--font);
   font-size: 0.86rem;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
+  font-weight: 600;
 }
 
 .fd__card.is-open h4 {
@@ -245,7 +248,7 @@
   margin-left: 8px;
   color: var(--muted);
   font-size: 0.68rem;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.012em;
 }
 
 .fd__card-notes {
@@ -265,13 +268,13 @@
 .fd__stats div {
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: #0b0c0f;
+  background: var(--panel);
 }
 
 .fd__stats dt {
   color: var(--muted);
   font-size: 0.66rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
@@ -287,7 +290,7 @@
 
 .fd__missing {
   border: 1px solid var(--line);
-  background: #0b0c0f;
+  background: var(--panel);
   padding: 18px;
   max-width: 40rem;
 }
@@ -297,19 +300,20 @@
   font-family: var(--font);
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  font-weight: 600;
 }
 
 .fd__missing p {
   margin: 0 0 12px;
-  color: #c8cdd2;
+  color: var(--muted);
   line-height: 1.5;
 }
 
 .fd__missing pre {
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid #222;
-  background: #08090b;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--accent);
   overflow-x: auto;
   font-size: 0.82rem;

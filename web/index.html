@@ -8,7 +8,36 @@
       name="description"
       content="Local Smash Bros. Ultimate notes hub — pick a fighter and write combos and lab notes."
     />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#e6f3fa" />
+    <script>
+      (function () {
+        var key = "smash-grind-theme-mode";
+        var mode = "auto";
+        try {
+          var raw = localStorage.getItem(key);
+          if (raw === "auto" || raw === "morning" || raw === "afternoon" || raw === "night") mode = raw;
+        } catch (e) {}
+        var theme = mode;
+        if (mode === "auto") {
+          var h = new Date().getHours();
+          theme = h >= 7 && h < 12 ? "morning" : h >= 12 && h < 19 ? "afternoon" : "night";
+        }
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+          meta.setAttribute(
+            "content",
+            theme === "afternoon" ? "#faf1c4" : theme === "night" ? "#080c1a" : "#e6f3fa",
+          );
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32x32.png" type="image/png" sizes="32x32" />

@@ -21,6 +21,20 @@ def test_slugify_move():
     assert slugify_move("Jab 1") == "jab-1"
 
 
+def test_chunk_html_splits_br_lines_and_skips_heading():
+    html = """
+    <h2>Gameplan</h2>
+    <p>tilts are absurdly good<br>don't be above DK his juggles are absurdly good<br>being above dk is a death sentence</p>
+    """
+    chunks = chunk_html(html, store_id="donkey-kong", main="inkling", opponent="donkey-kong")
+    notes = [c for c in chunks if c.kind == "note"]
+    texts = [c.text for c in notes]
+    assert "Gameplan" not in texts
+    assert any("don't be above DK" in t for t in texts)
+    assert any("death sentence" in t for t in texts)
+    assert all(c.heading_path == "Gameplan" for c in notes)
+
+
 def test_chunk_html_paragraph_and_clip():
     html = """
     <h2>Flowchart</h2>

@@ -25,6 +25,9 @@ function citationHref(main: MainSlug, c: CoachCitation): string | null {
     }
     return notesFighterPath(main, opponentFromStore(c.store_id, main));
   }
+  if (c.kind === "wiki") {
+    return c.url || null;
+  }
   if (c.kind === "framedata" && c.fighter_slug) {
     return notesFighterPath(main, c.fighter_slug, "framedata");
   }
@@ -228,7 +231,11 @@ export default function CoachDock({ main, opponent }: Props) {
                         const href = citationHref(main, c);
                         return (
                           <li key={c.id}>
-                            {href && !href.startsWith("/api/media/") ? (
+                            {href && href.startsWith("http") ? (
+                              <a href={href} target="_blank" rel="noreferrer">
+                                {c.citation}
+                              </a>
+                            ) : href && !href.startsWith("/api/media/") ? (
                               <Link to={href}>{c.citation}</Link>
                             ) : href ? (
                               <a href={href} target="_blank" rel="noreferrer">

@@ -1,5 +1,5 @@
 {
   "recall_at_k": 1.0,
   "wrong_matchup_rate": 0.0,
-  "n": 15
+  "n": 13
 }

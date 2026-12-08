@@ -1,0 +1,147 @@
+.app-shell--flush {
+  --app-bar-h: 0px;
+}
+
+.app-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  height: var(--app-bar-h);
+  padding: 0 12px 0 14px;
+  background: rgba(var(--panel-rgb), 0.94);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(var(--shadow-rgb), 0.04);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.app-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.app-bar__brand {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 10px;
+  margin-right: 8px;
+  padding-right: 16px;
+  border-right: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+  text-transform: none;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.app-bar__brand img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.app-bar__brand:hover,
+.app-bar__brand.is-current {
+  color: var(--ink);
+}
+
+.app-bar__tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.app-bar__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.95rem;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.app-bar__tab:hover {
+  color: var(--ink);
+}
+
+.app-bar__tab.is-on {
+  color: var(--ink);
+}
+
+.app-bar__tab--notes.is-on {
+  border-bottom-color: #d4890b;
+}
+
+.app-bar__tab--boxx.is-on {
+  border-bottom-color: #3a7eae;
+}
+
+.app-bar__tab--practice.is-on {
+  border-bottom-color: #5eba9a;
+}
+
+.app-bar__tab--switch.is-on {
+  border-bottom-color: #e06c75;
+}
+
+.app-bar__tab-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.app-bar__tab-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.app-bar__end {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-left: auto;
+  padding-left: 12px;
+}
+
+.app-bar__trail {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.app-bar__trail:empty {
+  display: none;
+}
+
+.app-bar a:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.app-bar__trail .home__search input {
+  width: min(220px, 28vw);
+}
+
+@media (max-width: 860px) {
+  .app-bar__tab {
+    padding: 0 10px;
+    font-size: 0.82rem;
+  }
+
+  .app-bar__tab-icon {
+    display: none;
+  }
+}

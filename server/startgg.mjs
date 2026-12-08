@@ -9,6 +9,11 @@ import { DATA_DIR, ensureLayout } from "./localstore.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const API_URL = "https://api.start.gg/gql/alpha";
 const DEFAULT_USER = "e81679bd";
+// Same person, second start.gg user (EB$ | nazura). Sets on that account
+// never show up when only e81679bd is synced.
+const DEFAULT_ALIASES = {
+  e81679bd: ["68fbef6c"],
+};
 const UPCOMING_LIMIT = 5;
 const RECENT_FETCH = 50;
 const CACHE_MS = 5 * 60 * 1000;
@@ -35,6 +40,7 @@ query UserSchedule($slug: String!, $userId: ID!, $upcomingPerPage: Int!, $recent
         name
         slug
         startAt
+        endAt
         url(relative: false)
         images { url type }
       }
@@ -55,6 +61,7 @@ query UserSchedule($slug: String!, $userId: ID!, $upcomingPerPage: Int!, $recent
           name
           slug
           startAt
+          endAt
           url(relative: false)
           images { url type }
         }
@@ -106,14 +113,36 @@ export class StartggError extends Error {
   }
 }
 
-export function userSlug() {
-  const raw = String(process.env.SMASH_GRIND_STARTGG_USER || DEFAULT_USER).trim();
-  if (!raw) return `user/${DEFAULT_USER}`;
-  return raw.startsWith("user/") ? raw : `user/${raw}`;
+export function normalizeUserSlug(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  return text.startsWith("user/") ? text : `user/${text}`;
 }
 
-export async function fetchConfiguredPlayer() {
-  const slug = userSlug();
+export function userSlug() {
+  return normalizeUserSlug(process.env.SMASH_GRIND_STARTGG_USER || DEFAULT_USER) || `user/${DEFAULT_USER}`;
+}
+
+export function configuredUserSlugs() {
+  const primary = userSlug();
+  const bare = primary.replace(/^user\//, "");
+  const fromEnv = String(process.env.SMASH_GRIND_STARTGG_ALIASES || "")
+    .split(/[,\s]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const defaults = DEFAULT_ALIASES[bare] || [];
+  const seen = new Set();
+  const slugs = [];
+  for (const raw of [primary, ...defaults, ...fromEnv]) {
+    const slug = normalizeUserSlug(raw);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    slugs.push(slug);
+  }
+  return slugs;
+}
+
+export async function fetchPlayerBySlug(slug) {
   const ident = await gql(IDENT_QUERY, { slug });
   const player = ident.user?.player;
   if (!ident.user?.id || !player?.id) {
@@ -126,6 +155,24 @@ export async function fetchConfiguredPlayer() {
     gamerTag: String(player.gamerTag || "").trim(),
     prefix: String(player.prefix || "").trim(),
   };
+}
+
+export async function fetchConfiguredPlayer() {
+  return fetchPlayerBySlug(userSlug());
+}
+
+export async function fetchConfiguredPlayers() {
+  const slugs = configuredUserSlugs();
+  const players = [];
+  for (const slug of slugs) {
+    try {
+      players.push(await fetchPlayerBySlug(slug));
+    } catch (err) {
+      if (slug === slugs[0]) throw err;
+      console.warn(`[stats] skipping alias ${slug}: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  return players;
 }
 
 function asId(value) {
@@ -180,10 +227,18 @@ function cachedSchedulePayload() {
   const player = state.player;
   if (!player || typeof player !== "object") return null;
   if (!Array.isArray(state.upcoming) || !Array.isArray(state.recent)) return null;
-  return {
+  return datedUpcoming({
     player,
     upcoming: state.upcoming,
     recent: state.recent,
+  });
+}
+
+function datedUpcoming(payload, now = Math.floor(Date.now() / 1000)) {
+  if (!payload || !Array.isArray(payload.upcoming)) return payload;
+  return {
+    ...payload,
+    upcoming: payload.upcoming.filter((row) => tournamentStillUpcoming(row, now)),
   };
 }
 
@@ -200,18 +255,33 @@ function tournamentUrl(node) {
   return "";
 }
 
+function unixSeconds(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// start.gg `upcoming: true` stays set while a side bracket is still active.
+// A tournament is still upcoming only when its end, or its start if end is
+// missing, is still in the future. In-progress events (start passed, end ahead) stay.
+export function tournamentStillUpcoming(row, now = Math.floor(Date.now() / 1000)) {
+  const endAt = unixSeconds(row?.endAt);
+  const startAt = unixSeconds(row?.startAt);
+  const deadline = endAt || startAt;
+  return deadline > now;
+}
+
 function mapTournament(node) {
   if (!node) return null;
   const id = asId(node.id);
   const name = String(node.name || "").trim();
   if (!id || !name) return null;
-  const startAt = Number(node.startAt);
   return {
     id,
     name,
     slug: String(node.slug || ""),
     url: tournamentUrl(node),
-    startAt: Number.isFinite(startAt) ? startAt : 0,
+    startAt: unixSeconds(node.startAt),
+    endAt: unixSeconds(node.endAt),
     imageUrl: profileImage(node.images),
     placements: [],
   };
@@ -247,7 +317,7 @@ function placementScore(row) {
   return score;
 }
 
-export async function gql(query, variables) {
+export async function gql(query, variables, { timeoutMs = 20_000 } = {}) {
   const token = envToken();
   if (!token) {
     throw new StartggError(
@@ -263,7 +333,7 @@ export async function gql(query, variables) {
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
@@ -280,11 +350,10 @@ export async function gql(query, variables) {
   return payload.data;
 }
 
-function buildSchedule(user) {
-  const now = Math.floor(Date.now() / 1000);
+export function buildSchedule(user, now = Math.floor(Date.now() / 1000)) {
   const upcoming = (user.tournaments?.nodes ?? [])
     .map(mapTournament)
-    .filter(Boolean)
+    .filter((row) => row && tournamentStillUpcoming(row, now))
     .sort((a, b) => a.startAt - b.startAt)
     .slice(0, UPCOMING_LIMIT);
 
@@ -327,7 +396,7 @@ export async function fetchSchedule({ refresh = false } = {}) {
   const key = slug;
   const dismissed = readDismissedIds();
   if (!refresh && cache.payload && cache.key === key && Date.now() - cache.at < CACHE_MS) {
-    return { ...cache.payload, dismissed };
+    return { ...datedUpcoming(cache.payload), dismissed };
   }
 
   try {
@@ -358,9 +427,10 @@ export async function fetchSchedule({ refresh = false } = {}) {
   } catch (err) {
     const cached = cache.payload && cache.key === key ? cache.payload : cachedSchedulePayload();
     if (cached) {
-      cache = { key, at: Date.now(), payload: cached };
+      const payload = datedUpcoming(cached);
+      cache = { key, at: Date.now(), payload };
       return {
-        ...cached,
+        ...payload,
         dismissed: readDismissedIds(),
         stale: true,
         warning: err instanceof Error ? err.message : "Could not refresh start.gg",

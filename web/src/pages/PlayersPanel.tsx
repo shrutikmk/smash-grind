@@ -92,16 +92,18 @@ export function PlayerNotesPage() {
     return <Navigate to={backTo} replace />;
   }
 
-  return <PlayerNotesSheet key={`${storeId}-${player.id}`} fighter={fighter} storeId={storeId} player={player} backTo={backTo} />;
+  return <PlayerNotesSheet key={`${storeId}-${player.id}`} fighter={fighter} main={main} storeId={storeId} player={player} backTo={backTo} />;
 }
 
 function PlayerNotesSheet({
   fighter,
+  main,
   storeId,
   player,
   backTo,
 }: {
   fighter: CharacterOutlet["fighter"];
+  main: CharacterOutlet["main"];
   storeId: string;
   player: Player;
   backTo: string;
@@ -134,6 +136,7 @@ function PlayerNotesSheet({
         value={html}
         placeholder={`Habits, go-to options, ledge, what you keep falling for against ${player.name}…`}
         fighterSlug={fighter.slug}
+        main={main}
         onChange={(value) => {
           setHtml(value);
           setPlayerNote(storeId, player.id, value);

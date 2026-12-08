@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build data/coach/index.sqlite from notes + UFD."""
+"""Build data/coach/index.sqlite from notes + UFD + SmashWiki SSBU pages."""
 
 from __future__ import annotations
 

@@ -4,8 +4,10 @@ import { clearVodNote, getVodNote } from "./notes";
 import {
   listVods,
   removeVod,
+  renameVod,
   saveVods,
   spanRange,
+  syncVodCharacters,
   type Vod,
 } from "./vods";
 import { deleteVodFile, startVodDownload, vodFileStatus, watchVodDownload } from "./vodsApi";
@@ -100,7 +102,7 @@ export function useFighterVods(storeId: string) {
           const stop = watchVodDownload(job.job_id, (event) => {
             if (event.type === "progress") {
               patch(vod.id, (current) =>
-                current.done
+                current.fileRemoved
                   ? {}
                   : {
                       downloadStatus: "downloading",
@@ -111,7 +113,7 @@ export function useFighterVods(storeId: string) {
             }
             if (event.type === "segment_error") {
               patch(vod.id, (current) =>
-                current.done
+                current.fileRemoved
                   ? {}
                   : {
                       downloadStatus: "error",
@@ -127,7 +129,7 @@ export function useFighterVods(storeId: string) {
             if (event.type === "segment_done" || event.type === "job_done") {
               if (event.error) {
                 patch(vod.id, (current) =>
-                  current.done
+                  current.fileRemoved
                     ? {}
                     : {
                         downloadStatus: "error",
@@ -137,7 +139,7 @@ export function useFighterVods(storeId: string) {
                 );
               } else {
                 patch(vod.id, (current) =>
-                  current.done
+                  current.fileRemoved
                     ? {}
                     : {
                         downloadStatus: "ready",
@@ -176,33 +178,18 @@ export function useFighterVods(storeId: string) {
     }
   }, [vods, ensureLocal]);
 
-  const toggleDone = useCallback(
-    async (vod: Vod) => {
-      const nextDone = !vod.done;
-      if (vod.origin === "link" && !vod.fileRemoved) {
-        if (nextDone) {
-          try {
-            await deleteVodFile(vod.id);
-          } catch {
-            /* keep going — the card should still flip to the link */
-          }
-          ensuring.current.delete(vod.id);
-          patch(vod.id, {
-            done: true,
-            downloadStatus: "idle",
-            downloadPercent: 0,
-            downloadText: "Watching via link",
-            downloadError: undefined,
-          });
-          return;
-        }
-        patch(vod.id, { done: false, downloadStatus: "idle", downloadText: "" });
-        void ensureLocal({ ...vod, done: false, downloadStatus: "idle" });
-        return;
-      }
-      patch(vod.id, { done: nextDone });
+  const rename = useCallback(
+    (vod: Vod, title: string) => {
+      setVods(renameVod(storeId, vod.id, title));
     },
-    [ensureLocal, patch],
+    [storeId],
+  );
+
+  const toggleDone = useCallback(
+    (vod: Vod) => {
+      patch(vod.id, { done: !vod.done });
+    },
+    [patch],
   );
 
   const removeVideo = useCallback(
@@ -250,6 +237,18 @@ export function useFighterVods(storeId: string) {
     }
   }, [ensureLocal, storeId]);
 
+  const syncCharacters = useCallback(
+    (vod: Vod, meSlugs: string[], oppSlugs: string[]) => {
+      const { vods: next, removed } = syncVodCharacters(storeId, vod, meSlugs, oppSlugs);
+      persist(next);
+      for (const item of removed) {
+        clearVodNote(item.store, item.vod.id);
+        void deleteVodFile(item.vod.id).catch(() => undefined);
+      }
+    },
+    [persist, storeId],
+  );
+
   return {
     vods,
     persist,
@@ -258,8 +257,10 @@ export function useFighterVods(storeId: string) {
     ensureLocal,
     retryErroredDownloads,
     toggleDone,
+    rename,
     removeVideo,
     removeCard,
+    syncCharacters,
     cookiesOpen,
     setCookiesOpen,
   };

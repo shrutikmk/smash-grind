@@ -80,6 +80,11 @@ def main() -> int:
         fetch_media=not args.no_fetch,
         organize=True,
     )
+    if stats["fighters"]:
+        from server.coach.index import refresh_coach_index
+
+        counts = refresh_coach_index()
+        print(f"Coach index rebuilt: {counts.get('note', 0)} note chunks.")
     print(
         f"Done. {stats['fighters']} notes updated.\n"
         "Close the Smash Grind tab and reopen so the browser loads data/notes/."

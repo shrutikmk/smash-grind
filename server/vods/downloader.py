@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
+import time
+import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
@@ -21,8 +27,37 @@ from yt_dlp.utils import download_range_func
 from yt_dlp.utils.networking import HTTPHeaderDict
 
 from ..localstore import COOKIES_DIR, PROJECT_ROOT, SCRATCH_DOWNLOADS_DIR, YTDLP_CACHE_DIR
-from .jobs import Job, JobStatus, job_store
+from .jobs import Job, JobCancelled, JobStatus, encode_gate, job_store
+from .procs import ffmpeg_thread_args, ffmpeg_x264_args, run_tracked
 from .timestamps import TimeRange, format_timestamp
+
+log = logging.getLogger("smashgrind.vods.youtube")
+if not log.handlers:
+    # uvicorn only configures its own loggers; make the download ladder visible.
+    _log_handler = logging.StreamHandler()
+    _log_handler.setFormatter(
+        logging.Formatter("%(asctime)s [vods.youtube] %(levelname)s %(message)s")
+    )
+    log.addHandler(_log_handler)
+    log.setLevel(os.environ.get("SMASH_GRIND_VOD_LOG_LEVEL", "INFO").upper())
+    log.propagate = False
+
+
+class _YtdlpLogger:
+    """Forward yt-dlp warnings/errors (n-challenge, SABR, PO token...) to our log."""
+
+    def debug(self, msg: str) -> None:
+        if not msg.startswith("[download]"):
+            log.debug("yt-dlp: %s", msg)
+
+    def info(self, msg: str) -> None:
+        log.debug("yt-dlp: %s", msg)
+
+    def warning(self, msg: str) -> None:
+        log.warning("yt-dlp: %s", msg)
+
+    def error(self, msg: str) -> None:
+        log.warning("yt-dlp error: %s", msg)
 
 
 Platform = Literal["twitch", "youtube", "twitter"]
@@ -59,6 +94,8 @@ TWITTER_STATUS_PATTERN = re.compile(
 )
 
 YOUTUBE_COOKIES_FILENAME = "www.youtube.com_cookies.txt"
+
+YOUTUBE_PLAYER_CLIENTS = ("web_embedded", "android_vr", "tv", "tv_simply")
 
 YOUTUBE_COOKIE_TEST_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
@@ -377,10 +414,420 @@ def get_youtube_cookies_path() -> Path:
     return COOKIES_DIR / YOUTUBE_COOKIES_FILENAME
 
 
-def get_youtube_cookies_file() -> str | None:
-    """Newest YouTube cookies.txt: Smash Grind library, then video-scraper."""
+# Browsers to pull a logged-in YouTube session from, in order. Override with
+# SMASH_GRIND_YOUTUBE_COOKIES_BROWSER="chrome:Profile 1,firefox" or "off".
+DEFAULT_COOKIE_BROWSERS = "chrome,brave,edge,firefox"
+_COOKIE_REFRESH_TTL_SECONDS = 10 * 60
+_COOKIE_FAILURE_COOLDOWN_SECONDS = 5 * 60
+_YOUTUBE_LOGIN_COOKIE_NAMES = {"SAPISID", "__Secure-3PSID", "__Secure-1PSID", "SID"}
+_COOKIE_DOMAIN_MARKERS = ("youtube.com", "google.com")
+
+_cookie_refresh_lock = threading.Lock()
+_cookie_last_attempt = 0.0
+_cookie_last_success = 0.0
+_cookie_last_error: str | None = None
+_cookie_last_browser: str | None = None
+
+
+def youtube_login_profile_dir() -> Path:
+    """Dedicated Chrome user-data dir used only for the YouTube login.
+
+    YouTube rotates cookies of any browser session it sees active, which breaks
+    exports from your everyday browser. A profile that is signed in once and then
+    left closed keeps stable cookies.
+    """
+    return COOKIES_DIR / "chrome-youtube-profile"
+
+
+def launch_youtube_login_browser() -> str:
+    """Open Chrome on the dedicated profile at the Google sign-in page."""
+    profile = youtube_login_profile_dir()
+    profile.mkdir(parents=True, exist_ok=True)
+    args = [
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
+    ]
+    if sys.platform == "darwin":
+        command = ["open", "-na", "Google Chrome", "--args", *args]
+    else:
+        chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
+        if not chrome:
+            raise VodError("Google Chrome was not found on this machine.")
+        command = [chrome, *args]
+    try:
+        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        raise VodError(f"Could not launch Chrome: {exc}") from exc
+    return str(profile)
+
+
+def _cookie_browser_specs() -> list[tuple[str, str | None]]:
+    """Browsers to export a YouTube session from, everyday browsers first.
+
+    A normal Chrome / Brave / Edge / Firefox profile is the same jar the
+    "Get cookies.txt LOCALLY" extension writes. The dedicated sign-in profile is
+    only a fallback for when those browsers are logged out.
+    """
+    raw = os.environ.get("SMASH_GRIND_YOUTUBE_COOKIES_BROWSER", DEFAULT_COOKIE_BROWSERS)
+    if raw.strip().lower() in {"off", "none", "false", "0"}:
+        return []
+    specs: list[tuple[str, str | None]] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part or part.lower() in {"off", "none", "false", "0"}:
+            continue
+        name, _, profile = part.partition(":")
+        specs.append((name.strip().lower(), profile.strip() or None))
+    login_profile = youtube_login_profile_dir() / "Default"
+    dedicated = ("chrome", str(login_profile))
+    if login_profile.is_dir() and dedicated not in specs:
+        specs.append(dedicated)
+    return specs
+
+
+def _explicit_cookies_override() -> bool:
+    """True when YOUTUBE_COOKIES_FILE points somewhere other than our managed file."""
     explicit = os.environ.get("YOUTUBE_COOKIES_FILE")
-    if explicit:
+    if not explicit:
+        return False
+    try:
+        return Path(explicit).resolve() != get_youtube_cookies_path().resolve()
+    except OSError:
+        return True
+
+
+def _chrome_executable() -> str | None:
+    if sys.platform == "darwin":
+        path = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        return path if os.path.exists(path) else None
+    return shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
+
+
+def _quit_chrome_on_profile(profile_dir: Path) -> None:
+    """Gracefully quit any Chrome using our dedicated profile (macOS keeps it alive after the window closes)."""
+    marker = f"--user-data-dir={profile_dir}"
+    try:
+        out = subprocess.run(
+            ["pgrep", "-f", "--", marker], capture_output=True, text=True, timeout=5
+        ).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return
+    pids = [int(p) for p in out if p.isdigit() and int(p) != os.getpid()]
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + 10
+    while pids and time.monotonic() < deadline:
+        pids = [p for p in pids if _pid_alive(p)]
+        time.sleep(0.2)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _cookies_from_chrome_profile(profile_dir: Path):
+    """Read cookies from a (closed) Chrome profile through Chrome itself.
+
+    Newer Chrome encrypts cookies in a format yt-dlp cannot decrypt, so start
+    Chrome headless on the profile and ask it over the DevTools protocol.
+    """
+    import http.cookiejar
+    import json
+    import socket
+    from urllib.request import urlopen
+
+    from websockets.sync.client import connect
+    from yt_dlp.cookies import YoutubeDLCookieJar
+
+    chrome = _chrome_executable()
+    if not chrome:
+        raise VodError("Google Chrome was not found on this machine.")
+    _quit_chrome_on_profile(profile_dir)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    proc = subprocess.Popen(
+        [
+            chrome,
+            "--headless=new",
+            f"--user-data-dir={profile_dir}",
+            f"--remote-debugging-port={port}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        ws_url = None
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise VodError(
+                    "Chrome exited immediately. Close the YouTube sign-in window "
+                    "(and any Chrome using that profile) and try again."
+                )
+            try:
+                with urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as resp:
+                    ws_url = json.load(resp)["webSocketDebuggerUrl"]
+                break
+            except Exception:
+                time.sleep(0.3)
+        if not ws_url:
+            raise VodError("Chrome did not start its debugging endpoint in time.")
+        with connect(ws_url, open_timeout=10, max_size=None) as ws:
+            ws.send(json.dumps({"id": 1, "method": "Storage.getCookies"}))
+            while True:
+                reply = json.loads(ws.recv(timeout=20))
+                if reply.get("id") == 1:
+                    break
+        raw = reply.get("result", {}).get("cookies", [])
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    jar = YoutubeDLCookieJar()
+    for item in raw:
+        domain = item.get("domain", "")
+        expires = item.get("expires", -1)
+        jar.set_cookie(
+            http.cookiejar.Cookie(
+                0, item["name"], item.get("value", ""), None, False,
+                domain, True, domain.startswith("."),
+                item.get("path", "/"), True, bool(item.get("secure")),
+                int(expires) if expires and expires > 0 else None,
+                not expires or expires <= 0, None, None,
+                {"HttpOnly": ""} if item.get("httpOnly") else {},
+            )
+        )
+    return jar
+
+
+def refresh_youtube_cookies_from_browser(*, force: bool = False) -> bool:
+    """Export a logged-in YouTube session from a local browser into the cookies library.
+
+    Returns True when the managed cookies file was (re)written. Throttled so
+    repeated calls are cheap; never overwrites a working file with logged-out cookies.
+    """
+    global _cookie_last_attempt, _cookie_last_success, _cookie_last_error, _cookie_last_browser
+
+    specs = _cookie_browser_specs()
+    if not specs or _explicit_cookies_override():
+        return False
+
+    with _cookie_refresh_lock:
+        now = time.monotonic()
+        dest = get_youtube_cookies_path()
+        if not force:
+            if _cookie_last_success and now - _cookie_last_success < _COOKIE_REFRESH_TTL_SECONDS:
+                return False
+            if _cookie_last_attempt and now - _cookie_last_attempt < _COOKIE_FAILURE_COOLDOWN_SECONDS:
+                return False
+        _cookie_last_attempt = now
+
+        from yt_dlp.cookies import YoutubeDLCookieJar, extract_cookies_from_browser
+
+        errors: list[str] = []
+        for browser, profile in specs:
+            try:
+                if profile and Path(profile).parent == youtube_login_profile_dir():
+                    jar = _cookies_from_chrome_profile(Path(profile).parent)
+                else:
+                    jar = extract_cookies_from_browser(browser, profile)
+            except Exception as exc:
+                errors.append(f"{browser}: {str(exc)[:160]}")
+                continue
+            kept = YoutubeDLCookieJar()
+            has_login = False
+            for cookie in jar:
+                domain = (cookie.domain or "").lower()
+                if not any(marker in domain for marker in _COOKIE_DOMAIN_MARKERS):
+                    continue
+                if not isinstance(cookie.value, str):
+                    continue  # could not be decrypted
+                kept.set_cookie(cookie)
+                if "youtube.com" in domain or "google.com" in domain:
+                    has_login = has_login or cookie.name in _YOUTUBE_LOGIN_COOKIE_NAMES
+            if not has_login:
+                errors.append(f"{browser}: not logged into YouTube")
+                continue
+            tmp = dest.with_suffix(".tmp")
+            try:
+                kept.save(str(tmp), ignore_discard=True, ignore_expires=True)
+                tmp.chmod(0o600)
+                # YouTube invalidates cookies of sessions a browser tab is still
+                # using, so only install an export that actually works.
+                ok, reason = validate_youtube_cookies_file(tmp)
+                if not ok:
+                    errors.append(f"{browser}: {reason}")
+                    continue
+                os.replace(tmp, dest)
+                try:
+                    _cookie_check_cache[(str(dest), dest.stat().st_mtime)] = (time.monotonic(), True)
+                except OSError:
+                    pass
+            except OSError as exc:
+                errors.append(f"{browser}: could not write cookies ({exc})")
+                continue
+            finally:
+                tmp.unlink(missing_ok=True)
+            _cookie_last_success = now
+            _cookie_last_error = None
+            _cookie_last_browser = browser
+            return True
+
+        _cookie_last_error = "; ".join(errors) or "No browser cookies available."
+        return False
+
+
+# Access ladder for YouTube (see _try_download_strategies):
+#   "anonymous" -> yt-dlp without cookies (rung 1; pytubefix is rung 2, also cookie-free)
+#   "cookies"   -> yt-dlp with an auto-acquired cookies file (rung 3)
+#   "auto"      -> standalone metadata calls: anonymous first, then cookies
+# Only when every rung fails does the UI say the login was rejected.
+_cookie_mode: ContextVar[str] = ContextVar("youtube_cookie_mode", default="auto")
+
+
+def _probe_youtube(cookiefile: str | None = None) -> tuple[bool, str]:
+    """Metadata AND a real ranged media request: proves a download can actually start.
+
+    A metadata-only check passes even when every media URL answers 403, which made
+    the UI claim cookies were fine while the actual download still failed.
+    """
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "ignore_no_formats_error": True,
+        "socket_timeout": 20,
+        "cachedir": str(YTDLP_CACHE_DIR),
+        "logger": _YtdlpLogger(),
+        "extractor_args": {"youtube": {"player_client": list(YOUTUBE_PLAYER_CLIENTS)}},
+    }
+    if cookiefile:
+        opts["cookiefile"] = cookiefile
+    label = "cookies" if cookiefile else "anonymous"
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(YOUTUBE_COOKIE_TEST_URL, download=False)
+    except Exception as exc:
+        log.info("probe(%s): metadata failed: %s", label, str(exc)[:300])
+        return False, str(exc)
+    candidates = [
+        fmt
+        for fmt in (info or {}).get("formats", [])
+        if fmt.get("url") and str(fmt.get("protocol", "")).startswith("http")
+        and not _is_storyboard_format(fmt)
+    ]
+    if not candidates:
+        log.info("probe(%s): no directly downloadable formats", label)
+        return False, "YouTube returned no downloadable formats."
+    statuses: list[str] = []
+    for fmt in candidates[:4]:
+        request = Request(
+            fmt["url"],
+            headers={**(fmt.get("http_headers") or {}), "Range": "bytes=0-1023"},
+        )
+        try:
+            with urlopen(request, timeout=20) as response:
+                if response.status in (200, 206):
+                    log.info("probe(%s): format %s playable (HTTP %s)", label, fmt.get("format_id"), response.status)
+                    return True, "ok"
+                statuses.append(f"{fmt.get('format_id')}:{response.status}")
+        except Exception as exc:
+            statuses.append(f"{fmt.get('format_id')}:{exc}")
+    log.info("probe(%s): media requests rejected: %s", label, "; ".join(statuses))
+    return False, "YouTube rejected the media requests (" + "; ".join(statuses) + ")."
+
+
+_anonymous_probe: tuple[float, bool] | None = None
+
+
+def youtube_anonymous_ok(*, force: bool = False) -> bool:
+    """True when a public video can actually be fetched with no cookies at all."""
+    global _anonymous_probe
+    now = time.monotonic()
+    if not force and _anonymous_probe and now - _anonymous_probe[0] < _COOKIE_REFRESH_TTL_SECONDS:
+        return _anonymous_probe[1]
+    ok, _ = _probe_youtube(None)
+    _anonymous_probe = (now, ok)
+    return ok
+
+
+def youtube_cookies_auto_status() -> dict:
+    return {
+        "auto_enabled": bool(_cookie_browser_specs()) and not _explicit_cookies_override(),
+        "browsers": list(dict.fromkeys(name for name, _ in _cookie_browser_specs())),
+        "anonymous_ok": youtube_anonymous_ok(),
+        "login_profile": youtube_login_profile_dir().joinpath("Default").is_dir(),
+        "last_browser": _cookie_last_browser,
+        "last_error": _cookie_last_error,
+    }
+
+
+_cookie_check_cache: dict[tuple[str, float], tuple[float, bool]] = {}
+
+
+def _cookies_file_usable(path: str) -> bool:
+    """Cached probe: a stale/rotated cookies.txt makes every download fail, so skip it."""
+    try:
+        key = (path, Path(path).stat().st_mtime)
+    except OSError:
+        return False
+    now = time.monotonic()
+    cached = _cookie_check_cache.get(key)
+    ttl = _COOKIE_REFRESH_TTL_SECONDS if cached and cached[1] else _COOKIE_FAILURE_COOLDOWN_SECONDS
+    if cached and now - cached[0] < ttl:
+        return cached[1]
+    ok, _ = validate_youtube_cookies_file(Path(path))
+    _cookie_check_cache[key] = (now, ok)
+    return ok
+
+
+def get_youtube_cookies_file() -> str | None:
+    """Working YouTube cookies.txt (auto-exported from a browser, library, video-scraper).
+
+    Returns None when no file passes validation; public videos download fine without.
+    """
+    path = _find_youtube_cookies_file()
+    if path is None:
+        try:
+            refresh_youtube_cookies_from_browser()
+        except Exception:
+            pass
+        path = _find_youtube_cookies_file()
+    elif not _cookies_file_usable(path):
+        try:
+            refresh_youtube_cookies_from_browser()
+        except Exception:
+            pass
+        path = _find_youtube_cookies_file()
+        if path is not None and not _cookies_file_usable(path):
+            return None
+    return path
+
+
+def _find_youtube_cookies_file() -> str | None:
+    explicit = os.environ.get("YOUTUBE_COOKIES_FILE")
+    if explicit and _explicit_cookies_override():
         path = Path(explicit)
         return str(path) if path.is_file() else None
     found: list[Path] = []
@@ -440,10 +887,10 @@ def validate_youtube_cookies_content(content: str) -> tuple[bool, str]:
         return False, "Cookies file is empty."
 
     if not _is_netscape_cookies_content(content):
-        return False, "Not a valid Netscape cookies.txt file."
+        return False, "That file is not a cookies export."
 
     if not _has_youtube_cookies(content):
-        return False, "No youtube.com cookies found. Export cookies while logged into YouTube."
+        return False, "That file has no YouTube login."
 
     return True, "Cookies file format looks valid."
 
@@ -458,18 +905,10 @@ def validate_youtube_cookies_file(path: Path) -> tuple[bool, str]:
     if not ok:
         return False, message
 
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "cookiefile": str(path),
-        "skip_download": True,
-        "socket_timeout": 20,
-    }
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.extract_info(YOUTUBE_COOKIE_TEST_URL, download=False)
-    except Exception as exc:
-        return False, f"Cookies file rejected by yt-dlp: {_friendly_download_error(exc, 'youtube')}"
+    ok, reason = _probe_youtube(str(path))
+    if not ok:
+        log.warning("cookies file %s failed validation: %s", path, reason[:300])
+        return False, f"Cookies file rejected by YouTube: {reason[:240]}"
 
     return True, "Cookies file saved and validated."
 
@@ -501,19 +940,21 @@ def save_youtube_cookies(content: bytes) -> tuple[Path, str]:
 
 
 def _is_youtube_cookies_error(exc: Exception) -> bool:
+    """Does this raw failure look like YouTube wanting a login / refusing the request?
+
+    Bare "cookie(s)" is deliberately not a pattern: our own friendly messages
+    mention cookies ("re-export cookies"), which used to make every failure look
+    like an auth failure and pop the upload dialog.
+    """
     msg = str(exc).lower()
-    # Proxy / network failures often include HTTP 403 and must not be treated
-    # as a missing cookies.txt problem.
-    if "ffmpeg" in msg and ("403" in msg or "forbidden" in msg):
-        return False
     patterns = (
         "login",
         "sign in",
         "sign-in",
-        "cookies",
-        "cookie",
+        "--cookies",
         "401",
         "403",
+        "forbidden",
         "authentication",
         "confirm your age",
         "age restricted",
@@ -522,16 +963,16 @@ def _is_youtube_cookies_error(exc: Exception) -> bool:
         "members only",
         "not a bot",
         "confirm you're not a bot",
+        "skip=authcheck",
     )
     return any(pattern in msg for pattern in patterns)
 
 
 def _wrap_platform_error(exc: Exception, platform: Platform) -> VodError:
+    if isinstance(exc, YouTubeCookiesError):
+        return exc
     if platform == "youtube" and _is_youtube_cookies_error(exc):
-        return YouTubeCookiesError(
-            "YouTube rejected the request. Your cookies file may be missing, "
-            "expired, or invalid — upload a fresh cookies.txt export."
-        )
+        return YouTubeCookiesError("YouTube asked for a login, and Chrome isn't signed in.")
     return VodError(_friendly_download_error(exc, platform))
 
 
@@ -551,12 +992,13 @@ def _base_ydl_opts(
         "retries": 3,
         "fragment_retries": 5,
         "extractor_retries": 2,
-        "concurrent_fragment_downloads": 8,
+        "concurrent_fragment_downloads": 3,
         "cachedir": str(YTDLP_CACHE_DIR),
     }
     YTDLP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     if platform == "youtube":
+        opts["logger"] = _YtdlpLogger()
         opts["format"] = YOUTUBE_LIVE_FORMAT if is_live else YOUTUBE_FORMAT
         opts["merge_output_format"] = "mp4"
         opts["noplaylist"] = True
@@ -569,14 +1011,17 @@ def _base_ydl_opts(
                 "player_client": (
                     ["android", "tv"]
                     if is_live
-                    else ["web_embedded", "android_vr", "tv", "tv_simply"]
+                    else list(YOUTUBE_PLAYER_CLIENTS)
                 ),
             }
         }
         if is_live:
             # MPEG-TS is more resilient for live HLS; remux to mp4 at the end.
             opts["hls_use_mpegts"] = True
-        cookies_file = get_youtube_cookies_file()
+        # Cookies only on the "cookies" rung; every earlier rung is cookie-free.
+        cookies_file = (
+            get_youtube_cookies_file() if _cookie_mode.get() == "cookies" else None
+        )
     elif platform == "twitter":
         opts["format"] = TWITTER_FORMAT
         opts["merge_output_format"] = "mp4"
@@ -827,10 +1272,7 @@ def _friendly_download_error(
     msg = str(exc)
     lower = msg.lower()
     if platform == "youtube" and _is_youtube_cookies_error(exc):
-        return (
-            "YouTube rejected the request. Your cookies file may be missing, "
-            "expired, or invalid — upload a fresh cookies.txt export."
-        )
+        return "YouTube still blocked this video after refreshing the login."
     if platform == "twitter" and (
         "no video" in lower or "there is no video" in lower or "not a video" in lower
     ):
@@ -841,15 +1283,9 @@ def _friendly_download_error(
         )
     if "login" in lower or "401" in msg or "403" in msg:
         if "ffmpeg" in lower:
-            return (
-                "YouTube blocked ffmpeg from fetching this stream (HTTP 403). "
-                "Try a TV/web player client, or re-export cookies.txt."
-            )
+            return "YouTube blocked the download."
         if platform == "youtube":
-            return (
-                "This video may require login. "
-                "Set YOUTUBE_COOKIES_FILE to a cookies.txt export."
-            )
+            return "YouTube still blocked this video after refreshing the login."
         if platform == "twitter":
             return (
                 "This post may require login. "
@@ -890,6 +1326,54 @@ def resolve_output_path(title: str, ext: str) -> Path:
         counter += 1
 
 
+def _acquire_youtube_cookies() -> str | None:
+    """Automatically obtain a working cookies file (browser export / saved file)."""
+    try:
+        refreshed = refresh_youtube_cookies_from_browser(force=True)
+    except Exception as exc:
+        refreshed = False
+        log.warning("cookie auto-acquire raised %s: %s", type(exc).__name__, exc)
+    path = get_youtube_cookies_file()
+    log.info(
+        "cookie auto-acquire: refreshed=%s usable_file=%s last_browser=%s last_error=%s",
+        refreshed, path, _cookie_last_browser, _cookie_last_error,
+    )
+    return path
+
+
+def _extract_with_cookie_retry(url: str, platform: Platform, ydl_opts: dict) -> dict | None:
+    """extract_info; for YouTube in "auto" mode try anonymous first, then cookies.
+
+    Inside the download ladder ("anonymous"/"cookies" modes) there is no hidden
+    escalation: the ladder owns the order of attempts.
+    """
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            return ydl.extract_info(url, download=False)
+    except Exception as exc:
+        if platform != "youtube" or _cookie_mode.get() != "auto" or ydl_opts.get("cookiefile"):
+            raise
+        first_exc = exc
+
+    log.warning(
+        "metadata: anonymous extract failed (%s: %s); trying auto-acquired cookies",
+        type(first_exc).__name__, str(first_exc)[:300],
+    )
+    cookies_file = _acquire_youtube_cookies()
+    if not cookies_file:
+        raise first_exc
+    try:
+        with yt_dlp.YoutubeDL({**ydl_opts, "cookiefile": cookies_file}) as ydl:
+            return ydl.extract_info(url, download=False)
+    except Exception as exc:
+        log.warning("metadata: cookie extract failed too (%s: %s)", type(exc).__name__, str(exc)[:300])
+        if _is_youtube_cookies_error(exc) or _is_youtube_cookies_error(first_exc):
+            raise YouTubeCookiesError(
+                "YouTube still blocked this after refreshing the login."
+            ) from exc
+        raise first_exc
+
+
 def _extract_info(
     url: str,
     platform: Platform,
@@ -898,8 +1382,7 @@ def _extract_info(
 ) -> dict:
     ydl_opts = _base_ydl_opts(platform, playlist_index=playlist_index)
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract_with_cookie_retry(url, platform, ydl_opts)
     except Exception as exc:
         raise _wrap_platform_error(exc, platform) from exc
 
@@ -986,8 +1469,7 @@ def _extract_media_inputs(
     if format_selector:
         ydl_opts["format"] = format_selector
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract_with_cookie_retry(url, platform, ydl_opts)
     except Exception as exc:
         raise _wrap_platform_error(exc, platform) from exc
 
@@ -1235,27 +1717,32 @@ def _emit_progress(job: Job, segment_index: int, percent: float, status_text: st
     )
 
 
-def _remux_to_mov(source: Path, dest: Path) -> None:
+def _remux_to_mov(source: Path, dest: Path, *, job: Job | None = None) -> None:
     if not shutil.which("ffmpeg"):
         raise VodError("ffmpeg is required for .mov output. Install with: brew install ffmpeg")
 
-    result = subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(source),
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            str(dest),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise VodError(result.stderr.strip() or "ffmpeg remux to .mov failed")
+    try:
+        return_code, stderr_text = run_tracked(
+            [
+                "ffmpeg",
+                "-y",
+                *ffmpeg_thread_args(),
+                "-i",
+                str(source),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(dest),
+            ],
+            job=job,
+        )
+    except TimeoutError as exc:
+        dest.unlink(missing_ok=True)
+        raise VodError("ffmpeg remux to .mov timed out") from exc
+    if return_code != 0:
+        dest.unlink(missing_ok=True)
+        raise VodError(stderr_text or "ffmpeg remux to .mov failed")
     source.unlink(missing_ok=True)
 
 
@@ -1269,55 +1756,16 @@ def _run_ffmpeg_with_progress(
     *,
     timeout_seconds: float | None = None,
 ) -> None:
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
-    stderr_chunks: list[str] = []
-
-    def _drain_stderr() -> None:
-        assert proc.stderr is not None
-        while True:
-            chunk = proc.stderr.read(4096)
-            if not chunk:
-                break
-            stderr_chunks.append(chunk)
-
-    # Drain stderr in a side thread so a full pipe cannot deadlock ffmpeg.
-    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-    stderr_thread.start()
-
-    timed_out = False
-
-    def _watch_timeout() -> None:
-        nonlocal timed_out
-        if timeout_seconds is None:
-            return
-        try:
-            proc.wait(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            proc.kill()
-
-    timeout_thread = None
-    if timeout_seconds is not None:
-        timeout_thread = threading.Thread(target=_watch_timeout, daemon=True)
-        timeout_thread.start()
-
-    assert proc.stdout is not None
-    for line in proc.stdout:
+    def on_line(line: str) -> None:
         if not line.startswith("out_time_ms="):
-            continue
+            return
         value = line.strip().split("=", 1)[1]
         if value in {"", "N/A"}:
-            continue
+            return
         try:
             out_seconds = int(value) / 1_000_000
         except ValueError:
-            continue
+            return
         if clip_duration:
             percent = out_seconds / clip_duration * 100
             label = f"Downloading {title} — {percent:.0f}%"
@@ -1326,26 +1774,31 @@ def _run_ffmpeg_with_progress(
             label = f"Downloading {title} — {out_seconds:.0f}s"
         _emit_progress(job, segment_index, percent, label)
 
-    return_code = proc.wait()
-    if timeout_thread is not None:
-        timeout_thread.join(timeout=1)
-    stderr_thread.join(timeout=5)
-    stderr_text = "".join(stderr_chunks).strip()
-    if timed_out:
+    try:
+        return_code, stderr_text = run_tracked(
+            cmd,
+            job=job,
+            timeout_seconds=timeout_seconds,
+            on_stdout_line=on_line,
+        )
+    except TimeoutError as exc:
         temp_mp4.unlink(missing_ok=True)
         raise VodError(
             "ffmpeg timed out seeking this stream. "
             "Ended livestreams need fragment-based download instead of ffmpeg seek."
-        )
+        ) from exc
+    except JobCancelled:
+        temp_mp4.unlink(missing_ok=True)
+        raise
     if return_code != 0 or not temp_mp4.exists():
         temp_mp4.unlink(missing_ok=True)
         last_line = stderr_text.splitlines()[-1] if stderr_text else ""
         raise VodError(last_line or f"ffmpeg failed (exit {return_code})")
 
 
-def _finalize_temp_mp4(temp_mp4: Path, output_path: Path) -> None:
+def _finalize_temp_mp4(temp_mp4: Path, output_path: Path, *, job: Job | None = None) -> None:
     if output_path.suffix.lower() == ".mov":
-        _remux_to_mov(temp_mp4, output_path)
+        _remux_to_mov(temp_mp4, output_path, job=job)
     elif temp_mp4 != output_path:
         temp_mp4.replace(output_path)
 
@@ -1384,7 +1837,7 @@ def _ffmpeg_clip(
     # -ss + stream-copy often no-ops on these files.
     use_output_seek = accurate_seek or (not remote)
 
-    cmd = ["ffmpeg", "-y"]
+    cmd = ["ffmpeg", "-y", *ffmpeg_thread_args()]
     # -reconnect* is HTTP-only; applying it to local files errors with
     # "Option not found" on some ffmpeg builds.
     if remote:
@@ -1421,7 +1874,17 @@ def _ffmpeg_clip(
     if not reencode:
         cmd.extend(["-c", "copy", "-avoid_negative_ts", "make_zero"])
     else:
-        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac"])
+        cmd.extend(
+            [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                *ffmpeg_x264_args(),
+                "-c:a",
+                "aac",
+            ]
+        )
     cmd.extend(
         ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(temp_mp4)]
     )
@@ -1435,7 +1898,7 @@ def _ffmpeg_clip(
         title,
         timeout_seconds=effective_timeout,
     )
-    _finalize_temp_mp4(temp_mp4, output_path)
+    _finalize_temp_mp4(temp_mp4, output_path, job=job)
 
 
 def _ffmpeg_download_full(
@@ -1457,6 +1920,7 @@ def _ffmpeg_download_full(
     cmd = [
         "ffmpeg",
         "-y",
+        *ffmpeg_thread_args(),
         "-reconnect",
         "1",
         "-reconnect_streamed",
@@ -1485,7 +1949,7 @@ def _ffmpeg_download_full(
     _run_ffmpeg_with_progress(
         cmd, temp_mp4, job, segment_index, max_seconds or 0.0, title
     )
-    _finalize_temp_mp4(temp_mp4, output_path)
+    _finalize_temp_mp4(temp_mp4, output_path, job=job)
 
 
 def _ffmpeg_clip_via_ydl(
@@ -1550,9 +2014,8 @@ def _ytdlp_progress_hook(
 
 
 def _temp_mp4_path(output_path: Path) -> Path:
-    if output_path.suffix.lower() == ".mp4":
-        return output_path
-    return output_path.with_name(f"{output_path.stem}.clip.mp4")
+    token = uuid.uuid4().hex[:10]
+    return output_path.with_name(f".{output_path.stem}.{token}.part.mp4")
 
 
 def _ytdlp_outtmpl(temp_mp4: Path) -> str:
@@ -1589,13 +2052,13 @@ def _cleanup_ytdlp_outputs(temp_mp4: Path) -> None:
             path.unlink(missing_ok=True)
 
 
-def _finalize_ytdlp_output(temp_mp4: Path, output_path: Path) -> None:
+def _finalize_ytdlp_output(temp_mp4: Path, output_path: Path, *, job: Job | None = None) -> None:
     downloaded = _locate_ytdlp_output(temp_mp4)
 
     if output_path.suffix.lower() == ".mov":
         if downloaded != temp_mp4 and downloaded.exists():
             downloaded.rename(temp_mp4)
-        _remux_to_mov(temp_mp4, output_path)
+        _remux_to_mov(temp_mp4, output_path, job=job)
         return
 
     if downloaded == output_path:
@@ -1604,31 +2067,200 @@ def _finalize_ytdlp_output(temp_mp4: Path, output_path: Path) -> None:
     downloaded.replace(output_path)
 
 
+def _run_strategies(
+    job: Job,
+    segment_index: int,
+    title: str,
+    strategies: list[tuple[str, Callable[[], None]]],
+    *,
+    rung: str,
+) -> tuple[bool, list[tuple[str, Exception]]]:
+    """Run strategies in order until one succeeds. Returns (succeeded, failures)."""
+    failures: list[tuple[str, Exception]] = []
+    for index, (name, strategy) in enumerate(strategies):
+        job.raise_if_cancelled()
+        if rung == "cookies":
+            _emit_progress(job, segment_index, 0.0, f"Trying {title} again…")
+        elif index > 0 or rung not in {"anonymous", "default"}:
+            _emit_progress(job, segment_index, 0.0, f"Retrying {title}…")
+        started = time.monotonic()
+        try:
+            strategy()
+            log.info("[%s] strategy %r succeeded in %.1fs", rung, name, time.monotonic() - started)
+            return True, failures
+        except JobCancelled:
+            raise
+        except Exception as exc:
+            log.warning(
+                "[%s] strategy %r failed after %.1fs: %s: %s",
+                rung, name, time.monotonic() - started, type(exc).__name__, str(exc)[:400],
+            )
+            failures.append((name, exc))
+    return False, failures
+
+
 def _try_download_strategies(
     job: Job,
     segment_index: int,
     title: str,
     platform: Platform,
     strategies: list[tuple[str, Callable[[], None]]],
+    *,
+    cookie_free_fallbacks: list[tuple[str, Callable[[], None]]] | None = None,
 ) -> None:
-    errors: list[str] = []
-    for index, (name, strategy) in enumerate(strategies):
-        if index > 0:
-            _emit_progress(
-                job,
-                segment_index,
-                0.0,
-                f"Retrying {title} ({name})…",
-            )
-        try:
-            strategy()
-            return
-        except YouTubeCookiesError:
-            raise
-        except Exception as exc:
-            errors.append(f"{name}: {_friendly_download_error(exc, platform)}")
+    """Run download strategies.
 
-    raise VodError("All download methods failed. " + " | ".join(errors))
+    YouTube climbs an access ladder and only reports "cookies required" once every
+    rung has failed:
+      1. yt-dlp strategies with no cookies
+      2. cookie-free fallbacks (pytubefix)
+      3. yt-dlp strategies with automatically acquired cookies
+    """
+    if platform != "youtube":
+        ok, failures = _run_strategies(job, segment_index, title, strategies, rung="default")
+        if ok:
+            return
+        raise VodError(
+            "All download methods failed. "
+            + " | ".join(f"{name}: {_friendly_download_error(exc, platform)}" for name, exc in failures)
+        )
+
+    all_failures: list[tuple[str, str, Exception]] = []
+
+    def record(rung: str, failures: list[tuple[str, Exception]]) -> None:
+        all_failures.extend((rung, name, exc) for name, exc in failures)
+
+    log.info("youtube ladder: rung 1 (yt-dlp, no cookies)")
+    token = _cookie_mode.set("anonymous")
+    try:
+        ok, failures = _run_strategies(job, segment_index, title, strategies, rung="anonymous")
+    finally:
+        _cookie_mode.reset(token)
+    if ok:
+        return
+    record("anonymous", failures)
+
+    if cookie_free_fallbacks:
+        log.info("youtube ladder: rung 2 (cookie-free fallback libraries)")
+        token = _cookie_mode.set("anonymous")
+        try:
+            ok, failures = _run_strategies(
+                job, segment_index, title, cookie_free_fallbacks, rung="fallback-lib"
+            )
+        finally:
+            _cookie_mode.reset(token)
+        if ok:
+            return
+        record("fallback-lib", failures)
+
+    log.info("youtube ladder: rung 3 (yt-dlp with auto-acquired cookies)")
+    cookies_file = _acquire_youtube_cookies()
+    if cookies_file:
+        token = _cookie_mode.set("cookies")
+        try:
+            ok, failures = _run_strategies(job, segment_index, title, strategies, rung="cookies")
+        finally:
+            _cookie_mode.reset(token)
+        if ok:
+            return
+        record("cookies", failures)
+    else:
+        log.warning("youtube ladder: no usable cookies could be acquired automatically")
+
+    summary = " | ".join(
+        f"[{rung}] {name}: {str(exc)[:160]}" for rung, name, exc in all_failures
+    )
+    log.error("youtube ladder exhausted: %s", summary)
+    auth_like = any(
+        isinstance(exc, YouTubeCookiesError) or _is_youtube_cookies_error(exc)
+        for _, _, exc in all_failures
+    )
+    if auth_like:
+        if cookies_file:
+            raise YouTubeCookiesError("YouTube still blocked this download after refreshing the login.")
+        raise YouTubeCookiesError("YouTube asked for a login, and Chrome isn't signed in.")
+    raise VodError("The download failed.")
+
+
+PYTUBEFIX_CLIENTS = ("ANDROID", "MWEB", "WEB", "IOS", "TV")
+
+
+def _pytubefix_download(
+    url: str,
+    time_range: TimeRange,
+    output_path: Path,
+    job: Job,
+    segment_index: int,
+) -> None:
+    """Cookie-free fallback: pytubefix (its own InnerTube client, no cookies).
+
+    Fetches the best progressive (muxed) stream — usually 360p — then trims locally.
+    """
+    try:
+        from pytubefix import YouTube
+    except ImportError as exc:
+        raise VodError("pytubefix is not installed (pip install pytubefix)") from exc
+
+    title = job.segments[segment_index].title
+    work_dir = output_path.parent
+    token = uuid.uuid4().hex[:8]
+    full_name = f".{output_path.stem}.{token}.ptf.mp4"
+    full_path = work_dir / full_name
+    errors: list[str] = []
+
+    def on_progress(_stream, _chunk, bytes_remaining: int) -> None:
+        job.raise_if_cancelled()
+        total = on_progress.total or 1
+        percent = 100.0 * (total - bytes_remaining) / total
+        _emit_progress(job, segment_index, min(percent * 0.8, 80.0), f"Downloading {title} — {int(percent)}%")
+
+    on_progress.total = 0  # type: ignore[attr-defined]
+
+    try:
+        for client in PYTUBEFIX_CLIENTS:
+            job.raise_if_cancelled()
+            try:
+                video = YouTube(url, client=client, on_progress_callback=on_progress)
+                stream = (
+                    video.streams.filter(progressive=True, file_extension="mp4")
+                    .order_by("resolution")
+                    .desc()
+                    .first()
+                )
+                if stream is None:
+                    raise VodError("no progressive mp4 stream")
+                on_progress.total = stream.filesize or 0  # type: ignore[attr-defined]
+                log.info(
+                    "pytubefix[%s]: downloading itag=%s res=%s size=%s",
+                    client, stream.itag, stream.resolution, stream.filesize,
+                )
+                stream.download(output_path=str(work_dir), filename=full_name)
+                if not full_path.is_file() or full_path.stat().st_size == 0:
+                    raise VodError("pytubefix produced an empty file")
+                break
+            except JobCancelled:
+                raise
+            except Exception as exc:
+                log.warning("pytubefix[%s] failed: %s: %s", client, type(exc).__name__, str(exc)[:300])
+                errors.append(f"{client}: {type(exc).__name__}: {str(exc)[:120]}")
+                full_path.unlink(missing_ok=True)
+        else:
+            raise VodError("pytubefix failed for every client: " + "; ".join(errors))
+
+        if time_range.is_full_video:
+            _finalize_temp_mp4(full_path, output_path, job=job)
+            return
+        _ffmpeg_clip(
+            str(full_path),
+            time_range,
+            output_path,
+            job,
+            segment_index,
+            reencode=True,
+            accurate_seek=True,
+        )
+    finally:
+        full_path.unlink(missing_ok=True)
 
 
 def _probe_format_duration(path: Path) -> float:
@@ -1904,7 +2536,7 @@ def _ytdlp_dash_fragment_range(
     -ss on the videoplayback URL blocks forever and download_ranges does the same.
     """
     title = job.segments[segment_index].title
-    slice_base = output_path.parent / f".{output_path.stem}.slice.mp4"
+    slice_base = output_path.parent / f".{output_path.stem}.{uuid.uuid4().hex[:8]}.slice.mp4"
     _cleanup_ytdlp_outputs(slice_base)
 
     ydl_opts = {
@@ -2026,7 +2658,7 @@ def _ytdlp_download(
         _cleanup_ytdlp_outputs(temp_mp4)
         raise _wrap_platform_error(exc, platform) from exc
 
-    _finalize_ytdlp_output(temp_mp4, output_path)
+    _finalize_ytdlp_output(temp_mp4, output_path, job=job)
 
 
 def _ytdlp_full_then_ffmpeg_clip(
@@ -2041,7 +2673,8 @@ def _ytdlp_full_then_ffmpeg_clip(
     is_live: bool = False,
 ) -> None:
     temp_dir = output_path.parent
-    temp_full_base = temp_dir / f".{output_path.stem}.full.mp4"
+    token = uuid.uuid4().hex[:8]
+    temp_full_base = temp_dir / f".{output_path.stem}.{token}.full.mp4"
     title = job.segments[segment_index].title
 
     try:
@@ -2049,7 +2682,7 @@ def _ytdlp_full_then_ffmpeg_clip(
             **_base_ydl_opts(
                 platform, playlist_index=playlist_index, is_live=is_live
             ),
-            "outtmpl": str(temp_dir / f".{output_path.stem}.full.%(ext)s"),
+            "outtmpl": str(temp_dir / f".{output_path.stem}.{token}.full.%(ext)s"),
             "progress_hooks": [_ytdlp_progress_hook(job, segment_index, title)],
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -2063,7 +2696,7 @@ def _ytdlp_full_then_ffmpeg_clip(
             segment_index,
         )
     finally:
-        for path in temp_dir.glob(f".{output_path.stem}.full.*"):
+        for path in temp_dir.glob(f".{output_path.stem}.{token}.full.*"):
             path.unlink(missing_ok=True)
 
 
@@ -2080,6 +2713,10 @@ def download_segment(
     is_live: bool = False,
 ) -> Path:
     title = job.segments[segment_index].title
+    job.raise_if_cancelled()
+    if output_path.is_file() and output_path.stat().st_size > 0:
+        _emit_progress(job, segment_index, 100.0, f"Saved {output_path.name}")
+        return output_path
     _emit_progress(job, segment_index, 0.0, f"Downloading {title} — 0%")
 
     # yt-dlp wants the status URL; playlist_items selects which video.
@@ -2106,8 +2743,12 @@ def download_segment(
         is_post_live = _info_is_post_live(info)
         source_duration = float(info.get("duration") or 0)
         has_dash_fragments = _info_has_dash_fragments(info)
-    except YouTubeCookiesError:
-        raise
+    except YouTubeCookiesError as exc:
+        if platform != "youtube":
+            raise
+        # Metadata failed with and without cookies; the download ladder below
+        # still has cookie-free fallbacks to try before the user is asked.
+        log.warning("metadata lookup rejected (%s); continuing into download ladder", str(exc)[:200])
     except VodError:
         pass
 
@@ -2276,19 +2917,6 @@ def download_segment(
                         ),
                     ),
                     (
-                        "ffmpeg segment",
-                        lambda: _ffmpeg_clip_via_ydl(
-                            download_url,
-                            platform,
-                            time_range,
-                            output_path,
-                            job,
-                            segment_index,
-                            playlist_index=playlist_index,
-                            is_live=False,
-                        ),
-                    ),
-                    (
                         "yt-dlp segment",
                         lambda: _ytdlp_download(
                             download_url,
@@ -2314,6 +2942,21 @@ def download_segment(
                                 "format": "bv*+ba/b",
                                 "merge_output_format": "mp4",
                             },
+                            playlist_index=playlist_index,
+                            is_live=False,
+                        ),
+                    ),
+                    # Last resort: muxed itag 18 is only 360p, so try it after
+                    # every HD strategy has failed.
+                    (
+                        "ffmpeg segment (360p fallback)",
+                        lambda: _ffmpeg_clip_via_ydl(
+                            download_url,
+                            platform,
+                            time_range,
+                            output_path,
+                            job,
+                            segment_index,
                             playlist_index=playlist_index,
                             is_live=False,
                         ),
@@ -2388,7 +3031,19 @@ def download_segment(
             ),
         ]
 
-    _try_download_strategies(job, segment_index, title, platform, strategies)
+    fallbacks: list[tuple[str, Callable[[], None]]] | None = None
+    if platform == "youtube" and not is_live:
+        fallbacks = [
+            (
+                "pytubefix (no cookies)",
+                lambda: _pytubefix_download(
+                    download_url, time_range, output_path, job, segment_index
+                ),
+            )
+        ]
+    _try_download_strategies(
+        job, segment_index, title, platform, strategies, cookie_free_fallbacks=fallbacks
+    )
 
     _emit_progress(
         job,
@@ -2446,64 +3101,95 @@ def run_download_job(
     completed: list[str] = []
 
     try:
-        DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
-
-        for index, (title, time_range, fmt) in enumerate(segments):
-            seg = job.segments[index]
-            seg.status = "downloading"
-            seg.percent = 0.0
-            job.push_event("segment_start", {"index": index, "title": title})
-
-            output_path = resolve_output_path(title, fmt)
-            try:
-                final_path = download_segment(
-                    url,
-                    platform,
-                    time_range,
-                    output_path,
-                    job,
-                    index,
-                    is_clip=is_clip,
-                    playlist_index=playlist_index,
-                    is_live=is_live,
-                )
-                seg.status = "done"
-                seg.percent = 100.0
-                seg.file_path = str(final_path)
-                seg.status_text = f"Saved {final_path.name}"
-                completed.append(str(final_path))
-                job.push_event(
-                    "segment_done",
-                    {"index": index, "file_path": str(final_path)},
-                )
-            except Exception as exc:
-                if isinstance(exc, YouTubeCookiesError):
-                    message = str(exc)
-                    cookies_required = True
-                else:
-                    message = _friendly_download_error(exc, platform)
-                    cookies_required = platform == "youtube" and _is_youtube_cookies_error(exc)
-                seg.status = "error"
-                seg.error = message
-                seg.status_text = message
-                job.push_event(
-                    "segment_error",
-                    {
-                        "index": index,
-                        "message": message,
-                        "cookies_required": cookies_required,
-                    },
-                )
-
+        with encode_gate.hold(job):
+            _run_download_job_body(
+                job,
+                url,
+                platform,
+                segments,
+                is_clip=is_clip,
+                playlist_index=playlist_index,
+                is_live=is_live,
+                completed=completed,
+            )
         job.status = JobStatus.DONE
         job.push_event(
             "job_done",
             {"completed": completed, "total": len(segments)},
         )
+    except JobCancelled:
+        job.cancel()
     except Exception as exc:
         job.status = JobStatus.ERROR
         job.error = str(exc)
         job.push_event("job_done", {"completed": completed, "error": str(exc)})
+
+
+def _run_download_job_body(
+    job: Job,
+    url: str,
+    platform: Platform,
+    segments: list[tuple[str, TimeRange, str]],
+    *,
+    is_clip: bool,
+    playlist_index: int | None,
+    is_live: bool,
+    completed: list[str],
+) -> None:
+    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+    for index, (title, time_range, fmt) in enumerate(segments):
+        job.raise_if_cancelled()
+        seg = job.segments[index]
+        seg.status = "downloading"
+        seg.percent = 0.0
+        job.push_event("segment_start", {"index": index, "title": title})
+
+        output_path = resolve_output_path(title, fmt)
+        try:
+            final_path = download_segment(
+                url,
+                platform,
+                time_range,
+                output_path,
+                job,
+                index,
+                is_clip=is_clip,
+                playlist_index=playlist_index,
+                is_live=is_live,
+            )
+            seg.status = "done"
+            seg.percent = 100.0
+            seg.file_path = str(final_path)
+            seg.status_text = f"Saved {final_path.name}"
+            completed.append(str(final_path))
+            job.push_event(
+                "segment_done",
+                {"index": index, "file_path": str(final_path)},
+            )
+        except JobCancelled:
+            raise
+        except Exception as exc:
+            if isinstance(exc, YouTubeCookiesError):
+                message = str(exc)
+                cookies_required = True
+            else:
+                message = _friendly_download_error(exc, platform)
+                # The ladder already decided whether this is an auth problem
+                # (it raises YouTubeCookiesError); don't re-guess from the text.
+                cookies_required = False
+            log.error("segment %s failed (cookies_required=%s): %s", index, cookies_required, message[:500])
+            seg.status = "error"
+            seg.error = message
+            seg.status_text = message
+            job.push_event(
+                "segment_error",
+                {
+                    "index": index,
+                    "message": message,
+                    "cookies_required": cookies_required,
+                },
+            )
 
 
 def start_download_job(

@@ -1,15 +1,103 @@
+/* Morning: Almond Blossom · Afternoon: Sunflowers · Night: Starry Night.
+   :root is morning. Afternoon and night override the same tokens. */
+
 :root {
+  color-scheme: light;
+  --bg: #e6f3fa;
+  --panel: #fbfefc;
+  --panel-rgb: 251, 254, 252;
+  --soft: #d7eef8;
+  --line: #c9e3f0;
+  --line-strong: #a9cfe4;
+  --ink: #1a3545;
+  --ink-soft: #2e4c5e;
+  --muted: #5a7a8c;
+  --faint: #7a96a6;
+  --accent: #2f8fc4;
+  --accent-soft: #d4eef8;
+  --accent-strong: #1f6f9e;
+  --gold-strong: #a88828;
+  --gold-soft: #f5efd4;
+  --win: #157a52;
+  --loss: #a32632;
+  --ok-soft: #e5f6ee;
+  --danger-soft: #fdeceb;
+  --danger-line: #e7b4b4;
+  --selection: #d0eaf6;
+  --sheen: rgba(255, 255, 255, 0.55);
+  --shadow-rgb: 30, 80, 110;
+  --wash-rgb: 47, 143, 196;
+  --shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.1);
+  --shadow-soft: 0 8px 24px rgba(var(--shadow-rgb), 0.06);
+  --spot-1: rgba(47, 143, 196, 0.22);
+  --spot-2: rgba(232, 168, 188, 0.2);
+  --spot-3: rgba(186, 214, 168, 0.16);
+  --spot-4: rgba(255, 214, 160, 0.14);
+  --app-bar-h: 48px;
+  --font: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "Source Sans 3", "Avenir Next", "Segoe UI", sans-serif;
+}
+
+:root[data-theme="afternoon"] {
+  color-scheme: light;
+  --bg: #faf1c4;
+  --panel: #fff8e4;
+  --panel-rgb: 255, 248, 228;
+  --soft: #f3e29a;
+  --line: #e6cf7a;
+  --line-strong: #d4b44e;
+  --ink: #3a2810;
+  --ink-soft: #5c4018;
+  --muted: #8a6830;
+  --faint: #a08050;
+  --accent: #e09912;
+  --accent-soft: #ffe08a;
+  --accent-strong: #b8740a;
+  --gold-strong: #b87808;
+  --gold-soft: #f8e8b0;
+  --selection: #f8e8b0;
+  --shadow-rgb: 120, 80, 20;
+  --wash-rgb: 160, 110, 30;
+  --shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.14);
+  --shadow-soft: 0 8px 24px rgba(var(--shadow-rgb), 0.08);
+  --spot-1: rgba(224, 153, 18, 0.28);
+  --spot-2: rgba(196, 120, 32, 0.16);
+  --spot-3: rgba(240, 200, 60, 0.24);
+  --spot-4: rgba(120, 160, 60, 0.12);
+}
+
+:root[data-theme="night"] {
   color-scheme: dark;
-  --bg: #000000;
-  --ink: #f4f4f4;
-  --muted: #9aa3ad;
-  --line: #1c1c1c;
-  --panel: #101214;
-  --accent: #f0c14a;
-  --font: "Arial Narrow", "Helvetica Neue Condensed", "Impact", "Haettenschweiler",
-    "Franklin Gothic Medium", sans-serif;
-  --body: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
-    sans-serif;
+  --bg: #080c1a;
+  --panel: #121830;
+  --panel-rgb: 18, 24, 48;
+  --soft: #1a2040;
+  --line: #2a3358;
+  --line-strong: #3d4878;
+  --ink: #c6cee4;
+  --ink-soft: #aeb6d0;
+  --muted: #7e88a8;
+  --faint: #6a7494;
+  --accent: #8eacf0;
+  --accent-soft: #1e2848;
+  --accent-strong: #c5d6f7;
+  --gold-strong: #e8d49a;
+  --gold-soft: #2a2416;
+  --win: #8ed4b0;
+  --loss: #f0a8ae;
+  --ok-soft: #143028;
+  --danger-soft: #3a1820;
+  --danger-line: #6a3038;
+  --selection: #1e2848;
+  --sheen: rgba(255, 255, 255, 0.07);
+  --shadow-rgb: 0, 0, 0;
+  --wash-rgb: 150, 170, 220;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.34);
+  --spot-1: rgba(90, 130, 220, 0.22);
+  --spot-2: rgba(140, 90, 200, 0.16);
+  --spot-3: rgba(212, 184, 106, 0.1);
+  --spot-4: rgba(40, 70, 140, 0.2);
 }
 
 * {
@@ -17,7 +105,6 @@
 }
 
 html,
-body,
 #root {
   min-height: 100%;
   margin: 0;
@@ -26,9 +113,30 @@ body,
 }
 
 body {
+  min-height: 100%;
+  margin: 0;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 55% 42% at 8% -8%, var(--spot-1), transparent 62%),
+    radial-gradient(ellipse 46% 38% at 100% 0%, var(--spot-2), transparent 58%),
+    radial-gradient(ellipse 40% 36% at 82% 100%, var(--spot-3), transparent 62%),
+    radial-gradient(ellipse 36% 32% at 0% 100%, var(--spot-4), transparent 64%);
+  background-attachment: fixed;
+  color: var(--ink);
   font-family: var(--body);
+  font-size: 16.5px;
+  line-height: 1.5;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  background: transparent;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--ink);
 }
 
 a {
@@ -59,7 +167,7 @@ button {
 .crash-fallback__error {
   margin: 0;
   max-width: min(520px, 90vw);
-  color: #c8c8c8;
+  color: var(--muted);
   font: 0.78rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap;
   word-break: break-word;
@@ -74,7 +182,7 @@ button {
 .crash-fallback button {
   justify-self: center;
   padding: 8px 12px;
-  border: 1px solid #3a3a3a;
+  border: 1px solid var(--line-strong);
   background: transparent;
-  color: #fff;
+  color: var(--ink);
 }

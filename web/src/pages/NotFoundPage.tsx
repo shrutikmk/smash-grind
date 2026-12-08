@@ -12,7 +12,7 @@ export default function NotFoundPage() {
       }}
     >
       <div>
-        <p style={{ letterSpacing: "0.16em", textTransform: "uppercase", color: "#9aa3ad" }}>
+        <p style={{ letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--muted)" }}>
           Smash Grind
         </p>
         <h1 style={{ fontFamily: "var(--font)", letterSpacing: "0.06em" }}>Fighter not found</h1>

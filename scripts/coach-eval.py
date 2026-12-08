@@ -30,7 +30,7 @@ def hit(retrieved_ids: list[str], matcher: str) -> bool:
     return any(matches_golden_id(cid, matcher) for cid in retrieved_ids)
 
 
-def eval_retrieve(goldens: list[dict], *, k: int = 8) -> dict:
+def eval_retrieve(goldens: list[dict], *, k: int = 10) -> dict:
     results = []
     recalls = []
     wrong_mu = 0

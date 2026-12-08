@@ -10,6 +10,7 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1;
+  font-weight: 600;
 }
 
 .booyah__kicker,
@@ -17,14 +18,14 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.72rem;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
 .booyah__lede {
   margin: 0;
   max-width: 40rem;
-  color: #c8cdd2;
+  color: var(--muted);
   line-height: 1.5;
 }
 
@@ -36,28 +37,28 @@
 
 .booyah__picks button {
   padding: 7px 12px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--muted);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
   font-size: 0.78rem;
 }
 
 .booyah__picks button:hover,
 .booyah__picks button.is-active {
-  color: #fff;
-  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, #fff);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--c1, var(--accent)) 70%, var(--ink));
 }
 
 .booyah__picks button.is-active {
-  background: color-mix(in srgb, var(--c1, var(--accent)) 18%, #0d0f12);
+  background: color-mix(in srgb, var(--c1, var(--accent)) 18%, var(--panel));
 }
 
 .booyah__empty {
   margin: 0;
   padding: 28px 20px;
-  border: 1px dashed #2a2a2a;
+  border: 1px dashed var(--line);
   color: var(--muted);
 }
 
@@ -71,8 +72,9 @@
   margin: 0 0 12px;
   font-family: var(--font);
   font-size: 1.15rem;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
+  font-weight: 600;
 }
 
 .booyah__cards {
@@ -83,9 +85,8 @@
 
 .booyah__card {
   padding: 12px 12px 14px;
-  border: 1px solid #222;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--c1) 12%, #0d0f12), #0d0f12);
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c1) 12%, var(--panel)), var(--panel));
 }
 
 .booyah__card-label {
@@ -99,7 +100,7 @@
 
 .booyah__card-window {
   margin: 0;
-  color: #fff;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1.25;
@@ -113,39 +114,38 @@
   top: 0;
   z-index: 1;
   padding: 8px 0;
-  background: color-mix(in srgb, #07080a 88%, transparent);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
 }
 
 .booyah__toc a {
   padding: 5px 9px;
-  border: 1px solid #2a2a2a;
-  background: #0d0f12;
-  color: #c8cdd2;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
   font-size: 0.72rem;
   letter-spacing: 0.04em;
 }
 
 .booyah__toc a:hover {
-  color: #fff;
-  border-color: #fff;
+  color: var(--ink);
+  border-color: var(--ink);
 }
 
 .booyah__section {
   padding: 16px 16px 18px;
-  border: 1px solid #1c1c1c;
-  background: #0d0f12;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .booyah__section--alert {
-  border-color: color-mix(in srgb, var(--c1, #e07030) 45%, #1c1c1c);
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--c1) 16%, transparent), transparent 28%),
-    #0d0f12;
+  border-color: color-mix(in srgb, var(--c1, #e07030) 45%, var(--line));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c1) 16%, transparent), transparent 28%),
+    var(--panel);
 }
 
 .booyah__section p,
 .booyah__section li {
-  color: #d5d9de;
+  color: var(--ink-soft);
   line-height: 1.5;
 }
 
@@ -161,7 +161,7 @@
 }
 
 .booyah__lead {
-  color: #fff !important;
+  color: var(--ink) !important;
   font-size: 1.05rem;
   font-weight: 650;
 }
@@ -177,14 +177,14 @@
 
 .booyah__note {
   margin: 8px 0 0 !important;
-  color: #b7bec6 !important;
+  color: var(--muted) !important;
 }
 
 .booyah__section blockquote {
   margin: 0 0 12px;
   padding: 10px 12px;
   border-left: 3px solid var(--c1, var(--accent));
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--panel);
 }
 
 .booyah__section blockquote p {
@@ -198,14 +198,14 @@
 .booyah__variant {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px dashed #2a2a2a;
+  border-top: 1px dashed var(--line);
 }
 
 .booyah__variant h4 {
   margin: 0 0 10px;
   color: var(--c1, var(--accent));
   font-size: 0.78rem;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
@@ -223,7 +223,7 @@
 .booyah__section th,
 .booyah__section td {
   padding: 7px 10px;
-  border-bottom: 1px solid #1c1c1c;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -231,14 +231,14 @@
 .booyah__section th {
   color: var(--muted);
   font-size: 0.7rem;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.012em;
   text-transform: uppercase;
   font-weight: 600;
 }
 
 .booyah__section td.is-pct {
   width: 8.5rem;
-  color: #fff;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   white-space: nowrap;
@@ -250,7 +250,7 @@
 }
 
 .booyah__section strong {
-  color: #fff;
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -261,13 +261,13 @@
 }
 
 .booyah__source a {
-  color: #d0d4d8;
+  color: var(--ink-soft);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .booyah__source a:hover {
-  color: #fff;
+  color: var(--ink);
 }
 
 @media (max-width: 720px) {
